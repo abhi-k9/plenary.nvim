@@ -5,12 +5,30 @@ local incl = function(p, s)
 end
 
 describe("CURL Wrapper:", function()
+  local base_url, server
+  before_each(function()
+    if base_url then
+      return
+    end
+    local python = vim.fn.executable "python3" == 1 and "python3" or "python"
+    server = vim.fn.jobstart({ python, "tests/fixtures/http_echo.py" }, {
+      on_stdout = function(_, lines)
+        local port = tonumber(lines[1])
+        if port then
+          base_url = "http://127.0.0.1:" .. port
+        end
+      end,
+    })
+    assert(server > 0 and vim.wait(5000, function()
+      return base_url ~= nil
+    end), "could not start loopback HTTP fixture")
+  end)
   describe("request", function() -----------------------------------------------
     it("sends and returns table.", function()
       eq(
         "table",
         type(curl.request {
-          url = "https://postman-echo.com/get",
+          url = base_url .. "/get",
           method = "get",
           accept = "application/json",
         })
@@ -18,7 +36,7 @@ describe("CURL Wrapper:", function()
     end)
 
     it("should accept the url as first argument.", function()
-      local res = curl.get("https://postman-echo.com/get", {
+      local res = curl.get(base_url .. "/get", {
         accept = "application/json",
       })
       eq(200, res.status)
@@ -30,14 +48,14 @@ describe("CURL Wrapper:", function()
       eq(
         "table",
         type(curl.get {
-          url = "https://postman-echo.com/get",
+          url = base_url .. "/get",
           accept = "application/json",
         })
       )
     end)
 
     it("should accept the url as first argument.", function()
-      local res = curl.get("https://postman-echo.com/get", {
+      local res = curl.get(base_url .. "/get", {
         accept = "application/json",
       })
       eq(200, res.status) -- table has response status
@@ -45,7 +63,7 @@ describe("CURL Wrapper:", function()
 
     it("sends encoded URL query params.", function()
       local query = { name = "john Doe", key = "123456" }
-      local response = curl.get("https://postman-echo.com/get", {
+      local response = curl.get(base_url .. "/get", {
         query = query,
       })
 
@@ -54,11 +72,11 @@ describe("CURL Wrapper:", function()
     end)
 
     it("downloads files to opts.output synchronously", function()
-      local file = "https://media2.giphy.com/media/bEMcuOG3hXVnihvB7x/giphy.gif"
-      local loc = "/tmp/giphy2.gif"
+      local file = base_url .. "/download"
+      local loc = vim.fn.tempname()
       local res = curl.get(file, { output = loc })
 
-      eq(1, vim.fn.filereadable(loc), "should exists")
+      eq({ '"fixture download"' }, vim.fn.readfile(loc))
       eq(200, res.status, "should return 200")
       eq(0, res.exit, "should have exit code of 0")
       vim.fn.delete(loc)
@@ -68,8 +86,8 @@ describe("CURL Wrapper:", function()
       local res = nil
       local succ = nil
       local done = false
-      local file = "https://media2.giphy.com/media/notvalid.gif"
-      local loc = "/tmp/notvalid.gif"
+      local file = base_url .. "/forbidden"
+      local loc = vim.fn.tempname()
 
       curl.get(file, {
         output = loc,
@@ -91,7 +109,7 @@ describe("CURL Wrapper:", function()
     end)
 
     it("sends with basic-auth as string", function()
-      local url = "https://postman-echo.com/basic-auth"
+      local url = base_url .. "/basic-auth"
       local auth, res
 
       auth = "postman:password"
@@ -106,7 +124,7 @@ describe("CURL Wrapper:", function()
     end)
 
     it("sends with basic-auth as table", function()
-      local url = "https://postman-echo.com/basic-auth"
+      local url = base_url .. "/basic-auth"
       local res = curl.get(url, { auth = { postman = "password" } })
       assert(incl("authenticated.*true", res.body))
       eq(200, res.status)
@@ -115,7 +133,7 @@ describe("CURL Wrapper:", function()
 
   describe("POST", function() --------------------------------------------------
     it("sends raw string", function()
-      local res = curl.post("https://postman-echo.com/post", {
+      local res = curl.post(base_url .. "/post", {
         body = "John Doe",
       })
       assert(incl("John", res.body))
@@ -123,7 +141,7 @@ describe("CURL Wrapper:", function()
     end)
 
     it("sends lua table", function()
-      local res = curl.post("https://jsonplaceholder.typicode.com/posts", {
+      local res = curl.post(base_url .. "/posts", {
         body = {
           title = "Hello World",
           body = "...",
@@ -133,7 +151,7 @@ describe("CURL Wrapper:", function()
     end)
 
     it("sends file", function()
-      local res = curl.post("https://postman-echo.com/post", {
+      local res = curl.post(base_url .. "/post", {
         body = "./README.md",
       }).body
 
@@ -142,7 +160,7 @@ describe("CURL Wrapper:", function()
 
     it("sends and recives json body.", function()
       local json = { title = "New", name = "YORK" }
-      local res = curl.post("https://postman-echo.com/post", {
+      local res = curl.post(base_url .. "/post", {
         body = vim.fn.json_encode(json),
         headers = {
           content_type = "application/json",
@@ -154,7 +172,7 @@ describe("CURL Wrapper:", function()
     it("should not include the body twice", function()
       local json = { title = "New", name = "YORK" }
       local body = vim.fn.json_encode(json)
-      local res = curl.post("https://postman-echo.com/post", {
+      local res = curl.post(base_url .. "/post", {
         body = body,
         headers = {
           content_type = "application/json",
@@ -170,7 +188,7 @@ describe("CURL Wrapper:", function()
   describe("PUT", function() --------------------------------------------------
     it("sends changes and get be back the new version.", function()
       local cha = { title = "New Title" }
-      local res = curl.put("https://jsonplaceholder.typicode.com/posts/8", {
+      local res = curl.put(base_url .. "/posts/8", {
         body = cha,
       })
       eq(cha.title, vim.fn.json_decode(res.body).title)
@@ -181,7 +199,7 @@ describe("CURL Wrapper:", function()
   describe("PATCH", function() ------------------------------------------------
     it("sends changes and get be back the new version.", function()
       local cha = { title = "New Title" }
-      local res = curl.patch("https://jsonplaceholder.typicode.com/posts/8", {
+      local res = curl.patch(base_url .. "/posts/8", {
         body = cha,
       })
       eq(cha.title, vim.fn.json_decode(res.body).title)
@@ -191,14 +209,14 @@ describe("CURL Wrapper:", function()
 
   describe("DELETE", function() ------------------------------------------------
     it("sends delete request", function()
-      local res = curl.delete "https://jsonplaceholder.typicode.com/posts/8"
+      local res = curl.delete(base_url .. "/posts/8")
       eq(200, res.status)
     end)
   end)
 
   describe("DEBUG", function() --------------------------------------------------
     it("dry_run return the curl command to be ran.", function()
-      local res = curl.delete("https://jsonplaceholder.typicode.com/posts/8", { dry_run = true })
+      local res = curl.delete(base_url .. "/posts/8", { dry_run = true })
       assert(type(res) == "table")
     end)
   end)
@@ -218,4 +236,7 @@ describe("CURL Wrapper:", function()
       end
     end)
   end)
+  if server and server > 0 then
+    vim.fn.jobstop(server)
+  end
 end)

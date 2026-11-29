@@ -94,6 +94,7 @@ describe("strings", function()
       { args = { "├─┤", 4, nil, 1 }, expected = { single = "├─┤", double = "├…" } },
       { args = { "├─┤", 3, nil, 1 }, expected = { single = "├─┤", double = "…" } },
       { args = { "├─┤", 2, nil, 1 }, expected = { single = "├…", double = "…" } },
+      { args = { string.rep("界", 128), 8, "..", -1 }, expected = { single = "..界界界", double = "..界界界" } },
       -- truncations from the left
       { args = { "abcde", 6, nil, -1 }, expected = { single = "abcde", double = "abcde" } },
       { args = { "abcde", 5, nil, -1 }, expected = { single = "abcde", double = "abcde" } },

@@ -128,7 +128,7 @@ local truncate = function(str, len, dots, direction)
   if M.strdisplaywidth(str) <= len then
     return str
   end
-  local start = direction > 0 and 0 or str:len()
+  local byte = direction > 0 and 1 or #str
   local current = 0
   local result = ""
   local len_of_dots = M.strdisplaywidth(dots)
@@ -139,15 +139,23 @@ local truncate = function(str, len, dots, direction)
       return b .. a
     end
   end
-  while true do
-    local part = M.strcharpart(str, start, 1)
+  while byte >= 1 and byte <= #str do
+    local first, last = byte, byte
+    if direction > 0 then
+      byte = str:find("[^\128-\191]", first + 1) or (#str + 1)
+      last = byte - 1
+    else
+      while first > 1 and str:byte(first) >= 128 and str:byte(first) < 192 do
+        first = first - 1
+      end
+      byte = first - 1
+    end
+    local part = str:sub(first, last)
     current = current + M.strdisplaywidth(part)
-    if (current + len_of_dots) > len then
-      result = concat(result, dots, direction)
-      break
+    if current + len_of_dots > len then
+      return concat(result, dots, direction)
     end
     result = concat(result, part, direction)
-    start = start + direction
   end
   return result
 end

@@ -4,3 +4,7 @@ downstream Neovim plugins and keeps the Plenary module names and test runner.
 
 The fast-event string fallback fix addresses
 [nvim-lua/plenary.nvim#682](https://github.com/nvim-lua/plenary.nvim/issues/682).
+
+The curl tests use curl and a Python 3 standard-library server on an ephemeral
+loopback port. The path comparison tests exercise native separator rules on
+Windows and literal backslashes on POSIX.
