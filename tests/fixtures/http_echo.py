@@ -4,6 +4,7 @@ import base64
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from socketserver import TCPServer
 from sys import argv
 from time import sleep
 from urllib.parse import parse_qsl, urlsplit
@@ -59,6 +60,14 @@ class EchoHandler(BaseHTTPRequestHandler):
         self.respond(200, {})
 
 
-with ThreadingHTTPServer(("127.0.0.1", 0), EchoHandler) as server:
+class LoopbackServer(ThreadingHTTPServer):
+    def server_bind(self):
+        # HTTPServer.server_bind resolves the hostname. The fixture only needs
+        # its loopback address and port, and reverse DNS can block on CI.
+        TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address
+
+
+with LoopbackServer(("127.0.0.1", 0), EchoHandler) as server:
     Path(argv[1]).write_text(str(server.server_port), encoding="ascii")
     server.serve_forever()
