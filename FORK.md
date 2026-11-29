@@ -8,3 +8,8 @@ The fast-event string fallback fix addresses
 The curl tests use curl and a Python 3 standard-library server on an ephemeral
 loopback port. The path comparison tests exercise native separator rules on
 Windows and literal backslashes on POSIX.
+
+Run `make test` with Neovim, curl, and Python 3 on your PATH. The GitHub
+Actions matrix includes the minimum supported Neovim on Linux and stable
+Neovim on Linux, macOS, and Windows. The Windows runner also uses the Unix
+command-line utilities included with Git for Windows for process tests.

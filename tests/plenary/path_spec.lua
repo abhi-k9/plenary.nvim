@@ -2,6 +2,14 @@ local Path = require "plenary.path"
 local path = Path.path
 local compat = require "plenary.compat"
 
+local function native(name)
+  return (name:gsub("/", path.sep))
+end
+
+local function rooted(name)
+  return (path.sep == "\\" and "C:" or "") .. native(name)
+end
+
 describe("Path", function()
   it("should find valid files", function()
     local p = Path:new "README.md"
@@ -170,136 +178,136 @@ describe("Path", function()
 
   describe(":normalize", function()
     it("can take path that has one character directories", function()
-      local orig = "/home/j/./p//path.lua"
+      local orig = rooted "/home/j/./p//path.lua"
       local final = Path:new(orig):normalize()
-      assert.are.same(final, "/home/j/p/path.lua")
+      assert.are.same(final, rooted "/home/j/p/path.lua")
     end)
 
     it("can take paths with double separators change them to single separators", function()
-      local orig = "/lua//plenary/path.lua"
+      local orig = rooted "/lua//plenary/path.lua"
       local final = Path:new(orig):normalize()
-      assert.are.same(final, "/lua/plenary/path.lua")
+      assert.are.same(final, rooted "/lua/plenary/path.lua")
     end)
     -- this may be redundant since normalize just calls make_relative which is tested above
     it("can take absolute paths with double seps" .. "and make them relative with single seps", function()
-      local orig = "/lua//plenary/path.lua"
-      local final = Path:new(orig):normalize()
-      assert.are.same(final, "/lua/plenary/path.lua")
+      local orig = rooted "/lua//plenary/path.lua"
+      local final = Path:new(orig):normalize(rooted "/lua")
+      assert.are.same(native "plenary/path.lua", final)
     end)
 
     it("can remove the .. in paths", function()
-      local orig = "/lua//plenary/path.lua/foo/bar/../.."
+      local orig = rooted "/lua//plenary/path.lua/foo/bar/../.."
       local final = Path:new(orig):normalize()
-      assert.are.same(final, "/lua/plenary/path.lua")
+      assert.are.same(final, rooted "/lua/plenary/path.lua")
     end)
 
     it("can normalize relative paths", function()
-      assert.are.same(Path:new("lua/plenary/path.lua"):normalize(), "lua/plenary/path.lua")
+      assert.are.same(Path:new(native "lua/plenary/path.lua"):normalize(), native "lua/plenary/path.lua")
     end)
 
     it("can normalize relative paths containing ..", function()
-      assert.are.same(Path:new("lua/plenary/path.lua/../path.lua"):normalize(), "lua/plenary/path.lua")
+      assert.are.same(Path:new(native "lua/plenary/path.lua/../path.lua"):normalize(), native "lua/plenary/path.lua")
     end)
 
     it("can normalize relative paths with initial ..", function()
-      local p = Path:new "../lua/plenary/path.lua"
-      p._cwd = "/tmp/lua"
-      assert.are.same("lua/plenary/path.lua", p:normalize())
+      local p = Path:new(native "../lua/plenary/path.lua")
+      p._cwd = rooted "/tmp/lua"
+      assert.are.same(native "lua/plenary/path.lua", p:normalize())
     end)
 
     it("can normalize relative paths to absolute when initial .. count matches cwd parts", function()
-      local p = Path:new "../../tmp/lua/plenary/path.lua"
-      p._cwd = "/tmp/lua"
-      assert.are.same("/tmp/lua/plenary/path.lua", p:normalize())
+      local p = Path:new(native "../../tmp/lua/plenary/path.lua")
+      p._cwd = rooted "/tmp/lua"
+      assert.are.same(rooted "/tmp/lua/plenary/path.lua", p:normalize())
     end)
 
     it("can normalize ~ when file is within home directory (trailing slash)", function()
-      local home = "/home/test/"
-      local p = Path:new { home, "./test_file" }
+      local home = rooted "/home/test/"
+      local p = Path:new { home, native "./test_file" }
       p.path.home = home
-      p._cwd = "/tmp/lua"
-      assert.are.same("~/test_file", p:normalize())
+      p._cwd = rooted "/tmp/lua"
+      assert.are.same(native "~/test_file", p:normalize())
     end)
 
     it("can normalize ~ when file is within home directory (no trailing slash)", function()
-      local home = "/home/test"
-      local p = Path:new { home, "./test_file" }
+      local home = rooted "/home/test"
+      local p = Path:new { home, native "./test_file" }
       p.path.home = home
-      p._cwd = "/tmp/lua"
-      assert.are.same("~/test_file", p:normalize())
+      p._cwd = rooted "/tmp/lua"
+      assert.are.same(native "~/test_file", p:normalize())
     end)
 
     it("handles usernames with a dash at the end", function()
-      local home = "/home/mattr-"
+      local home = rooted "/home/mattr-"
       local p = Path:new { home, "test_file" }
       p.path.home = home
-      p._cwd = "/tmp/lua"
-      assert.are.same("~/test_file", p:normalize())
+      p._cwd = rooted "/tmp/lua"
+      assert.are.same(native "~/test_file", p:normalize())
     end)
 
     it("handles filenames with the same prefix as the home directory", function()
-      local p = Path:new "/home/test.old/test_file"
-      p.path.home = "/home/test"
-      assert.are.same("/home/test.old/test_file", p:normalize())
+      local p = Path:new(rooted "/home/test.old/test_file")
+      p.path.home = rooted "/home/test"
+      assert.are.same(rooted "/home/test.old/test_file", p:normalize())
     end)
   end)
 
   describe(":shorten", function()
     it("can shorten a path", function()
-      local long_path = "/this/is/a/long/path"
+      local long_path = native "/this/is/a/long/path"
       local short_path = Path:new(long_path):shorten()
-      assert.are.same(short_path, "/t/i/a/l/path")
+      assert.are.same(short_path, native "/t/i/a/l/path")
     end)
 
     it("can shorten a path's components to a given length", function()
-      local long_path = "/this/is/a/long/path"
+      local long_path = native "/this/is/a/long/path"
       local short_path = Path:new(long_path):shorten(2)
-      assert.are.same(short_path, "/th/is/a/lo/path")
+      assert.are.same(short_path, native "/th/is/a/lo/path")
 
       -- without the leading /
-      long_path = "this/is/a/long/path"
+      long_path = native "this/is/a/long/path"
       short_path = Path:new(long_path):shorten(3)
-      assert.are.same(short_path, "thi/is/a/lon/path")
+      assert.are.same(short_path, native "thi/is/a/lon/path")
 
       -- where len is greater than the length of the final component
-      long_path = "this/is/an/extremely/long/path"
+      long_path = native "this/is/an/extremely/long/path"
       short_path = Path:new(long_path):shorten(5)
-      assert.are.same(short_path, "this/is/an/extre/long/path")
+      assert.are.same(short_path, native "this/is/an/extre/long/path")
     end)
 
     it("can shorten a path's components when excluding parts", function()
-      local long_path = "/this/is/a/long/path"
+      local long_path = native "/this/is/a/long/path"
       local short_path = Path:new(long_path):shorten(nil, { 1, -1 })
-      assert.are.same(short_path, "/this/i/a/l/path")
+      assert.are.same(short_path, native "/this/i/a/l/path")
 
       -- without the leading /
-      long_path = "this/is/a/long/path"
+      long_path = native "this/is/a/long/path"
       short_path = Path:new(long_path):shorten(nil, { 1, -1 })
-      assert.are.same(short_path, "this/i/a/l/path")
+      assert.are.same(short_path, native "this/i/a/l/path")
 
       -- where excluding positions greater than the number of parts
-      long_path = "this/is/an/extremely/long/path"
+      long_path = native "this/is/an/extremely/long/path"
       short_path = Path:new(long_path):shorten(nil, { 2, 4, 6, 8 })
-      assert.are.same(short_path, "t/is/a/extremely/l/path")
+      assert.are.same(short_path, native "t/is/a/extremely/l/path")
 
       -- where excluding positions less than the negation of the number of parts
-      long_path = "this/is/an/extremely/long/path"
+      long_path = native "this/is/an/extremely/long/path"
       short_path = Path:new(long_path):shorten(nil, { -2, -4, -6, -8 })
-      assert.are.same(short_path, "this/i/an/e/long/p")
+      assert.are.same(short_path, native "this/i/an/e/long/p")
     end)
 
     it("can shorten a path's components to a given length and exclude positions", function()
-      local long_path = "/this/is/a/long/path"
+      local long_path = native "/this/is/a/long/path"
       local short_path = Path:new(long_path):shorten(2, { 1, -1 })
-      assert.are.same(short_path, "/this/is/a/lo/path")
+      assert.are.same(short_path, native "/this/is/a/lo/path")
 
-      long_path = "this/is/a/long/path"
+      long_path = native "this/is/a/long/path"
       short_path = Path:new(long_path):shorten(3, { 2, -2 })
-      assert.are.same(short_path, "thi/is/a/long/pat")
+      assert.are.same(short_path, native "thi/is/a/long/pat")
 
-      long_path = "this/is/an/extremely/long/path"
+      long_path = native "this/is/an/extremely/long/path"
       short_path = Path:new(long_path):shorten(5, { 3, -3 })
-      assert.are.same(short_path, "this/is/an/extremely/long/path")
+      assert.are.same(short_path, native "this/is/an/extremely/long/path")
     end)
   end)
 

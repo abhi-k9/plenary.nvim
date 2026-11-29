@@ -5,23 +5,49 @@ local incl = function(p, s)
 end
 
 describe("CURL Wrapper:", function()
-  local base_url, server
+  local base_url, server, startup_error
   before_each(function()
     if base_url then
       return
     end
+    assert(not startup_error, startup_error)
+
+    local ready = vim.fn.tempname()
     local python = vim.fn.executable "python3" == 1 and "python3" or "python"
-    server = vim.fn.jobstart({ python, "tests/fixtures/http_echo.py" }, {
-      on_stdout = function(_, lines)
-        local port = tonumber(lines[1])
-        if port then
-          base_url = "http://127.0.0.1:" .. port
-        end
+    local stderr, exit_code = {}, nil
+    server = vim.fn.jobstart({ python, "tests/fixtures/http_echo.py", ready }, {
+      stderr_buffered = true,
+      on_stderr = function(_, data)
+        stderr = data
+      end,
+      on_exit = function(_, code)
+        exit_code = code
       end,
     })
-    assert(server > 0 and vim.wait(5000, function()
-      return base_url ~= nil
-    end), "could not start loopback HTTP fixture")
+    local port
+    if server > 0 then
+      vim.wait(5000, function()
+        if vim.fn.filereadable(ready) == 1 then
+          port = tonumber(vim.fn.readfile(ready)[1])
+        end
+        return port ~= nil or exit_code ~= nil
+      end)
+    end
+    vim.fn.delete(ready)
+    if not port then
+      if server > 0 and not exit_code then
+        vim.fn.jobstop(server)
+      end
+      startup_error = string.format(
+        "could not start loopback HTTP fixture (%s, job=%s, exit=%s): %s",
+        python,
+        server,
+        tostring(exit_code),
+        table.concat(stderr, "\n")
+      )
+      error(startup_error)
+    end
+    base_url = "http://127.0.0.1:" .. port
   end)
   describe("request", function() -----------------------------------------------
     it("sends and returns table.", function()
@@ -128,6 +154,46 @@ describe("CURL Wrapper:", function()
       local res = curl.get(url, { auth = { postman = "password" } })
       assert(incl("authenticated.*true", res.body))
       eq(200, res.status)
+    end)
+  end)
+
+  describe("timeouts and cleanup", function()
+    it("enforces a synchronous deadline and cleans the header file", function()
+      local dump = vim.fn.tempname()
+      local response_error
+      curl.get(base_url .. "/slow", {
+        timeout = 100,
+        dump = { "-D", dump },
+        on_error = function(err)
+          response_error = err
+        end,
+      })
+      assert(response_error)
+      eq(28, response_error.exit)
+      eq(0, vim.fn.filereadable(dump))
+    end)
+
+    it("enforces an asynchronous deadline and cleans the header file", function()
+      local response_error, response
+      local job = curl.get(base_url .. "/slow", {
+        timeout = 100,
+        callback = function(result)
+          response = result
+        end,
+        on_error = function(err)
+          response_error = err
+        end,
+      })
+      job:wait(2500)
+      eq(nil, response)
+      assert(response_error)
+      eq(28, response_error.exit)
+      eq(0, vim.fn.filereadable(job.args[3]))
+    end)
+
+    it("encodes query keys and appends before a fragment", function()
+      local res = curl.get(base_url .. "/get?old=1#fragment", { query = { ["two words"] = "a+b" } })
+      eq({ old = "1", ["two words"] = "a+b" }, vim.json.decode(res.body).args)
     end)
   end)
 

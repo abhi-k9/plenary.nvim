@@ -75,3 +75,32 @@ describe("async await util", function()
     end)
   end)
 end)
+
+describe("async block_on", function()
+  local util = require "plenary.async.util"
+
+  it("reports a timeout", function()
+    local ok, err = pcall(util.block_on, function()
+      util.sleep(50)
+    end, 5)
+    assert.is_false(ok)
+    assert.is_truthy(err:find("timed out", 1, true))
+  end)
+
+  it("preserves errors and trailing nil results", function()
+    local ok, err = pcall(util.block_on, function()
+      error "future failed"
+    end)
+    assert.is_false(ok)
+    assert.is_truthy(err:find("future failed", 1, true))
+    assert.are.equal(
+      3,
+      select(
+        "#",
+        util.block_on(function()
+          return 1, nil, nil
+        end)
+      )
+    )
+  end)
+end)

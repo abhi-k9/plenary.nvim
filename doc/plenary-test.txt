@@ -38,8 +38,13 @@ The second argument is a Lua option table with the following fields:
                 parallel).
   `keep_going`    if `sequential`, whether to continue on test failure (default
                 true).
-  `timeout`       controls the maximum time allotted to each job in parallel or
-                sequential operation (defaults to 50,000 milliseconds).
+  `timeout`       maximum wait for each spec in sequential mode or for the
+                batch in parallel mode (defaults to 50,000 milliseconds).
+  `filter`        case-sensitive literal substring of the full test name,
+                including parent describe blocks.
+  `junit`         path to write a JUnit XML report.
+  `allow_empty`   allow an empty suite or a filter without matches (default
+                false). Discovery errors still fail the run.
 
 Unless `init` is given, the neovim instance is run with the `--noplugin`
 argument.
@@ -76,9 +81,12 @@ clear.
 COMMANDS                                               *plenary-test-commands*
 ==============================================================================
 
-*:PlenaryBustedFile* {path}
+*:PlenaryBustedFile* {path} {options}
 
-  Run a test on a single `_spec.lua` file.
+  Run a test on a single `_spec.lua` file. For example: >
+    :PlenaryBustedFile tests/example_spec.lua { filter = "empty input" }
+<
+  {options} is optional, see |plenary-test-usage|.
 
 
 *:PlenaryBustedDirectory* {path} {options}

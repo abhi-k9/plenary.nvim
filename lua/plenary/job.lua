@@ -43,6 +43,7 @@ local start_shutdown_check = function(child, options, code, signal)
 
     -- Wait until all the pipes are closing.
     uv.check_stop(child._shutdown_check)
+    close_safely(child, "_shutdown_check")
     child._shutdown_check = nil
 
     child:_shutdown(code, signal)
@@ -54,11 +55,10 @@ end
 
 local shutdown_factory = function(child, options)
   return function(code, signal)
-    if uv.is_closing(child._shutdown_check) then
-      return child:shutdown(code, signal)
-    else
-      start_shutdown_check(child, options, code, signal)
+    if child.is_shutdown or child._shutdown_check ~= options.shutdown_check then
+      return
     end
+    start_shutdown_check(child, options, code, signal)
   end
 end
 
@@ -171,11 +171,10 @@ end
 
 function Job:_reset()
   self.is_shutdown = nil
+  self._cancel_requested = nil
 
-  if self._shutdown_check and uv.is_active(self._shutdown_check) and not uv.is_closing(self._shutdown_check) then
-    vim.api.nvim_err_writeln(debug.traceback "We may be memory leaking here. Please report to TJ.")
-  end
-  self._shutdown_check = uv.new_check()
+  close_safely(self, "_shutdown_check")
+  self._shutdown_check = nil
 
   self.stdin = nil
   self.stdout = nil
@@ -211,7 +210,23 @@ function Job:_pipes_are_closed(options)
   return true
 end
 
---- Shutdown a job.
+--- Send a signal to the running process. The exit callbacks run when it exits.
+---@param signal? string|integer Defaults to "sigterm".
+---@return boolean sent, string? error
+function Job:cancel(signal)
+  if self._cancel_requested or self.is_shutdown or not self.handle or self.handle:is_closing() then
+    return false
+  end
+
+  local ok, err = self.handle:kill(signal or "sigterm")
+  if not ok then
+    return false, err
+  end
+  self._cancel_requested = true
+  return true
+end
+
+--- Close the job's handles without sending a signal to the process.
 function Job:shutdown(code, signal)
   if self._shutdown_check and uv.is_active(self._shutdown_check) then
     -- shutdown has already started
@@ -222,10 +237,11 @@ function Job:shutdown(code, signal)
 end
 
 function Job:_shutdown(code, signal)
-  if self.is_shutdown then
+  if self.is_shutdown or self._shutting_down then
     return
   end
 
+  self._shutting_down = true
   self.code = code
   self.signal = signal
 
@@ -237,12 +253,20 @@ function Job:_shutdown(code, signal)
     pcall(self._stderr_reader, nil, nil, true)
   end
 
-  if self._user_on_exit then
-    self:_user_on_exit(code, signal)
+  local callback_failed, callback_error
+  local function notify(callback)
+    local ok, err = pcall(callback, self, code, signal)
+    if not ok and not callback_failed then
+      callback_failed, callback_error = true, err
+    end
   end
 
-  for _, v in ipairs(self._additional_on_exit_callbacks) do
-    v(self, code, signal)
+  if self._user_on_exit then
+    notify(self._user_on_exit)
+  end
+
+  for _, callback in ipairs(self._additional_on_exit_callbacks) do
+    notify(callback)
   end
 
   if self.stdout then
@@ -254,11 +278,16 @@ function Job:_shutdown(code, signal)
   end
 
   self:_stop()
-
+  close_safely(self, "_shutdown_check")
+  self._shutdown_check = nil
   self.is_shutdown = true
+  self._shutting_down = nil
 
   self._stdout_reader = nil
   self._stderr_reader = nil
+  if callback_failed then
+    error(callback_error, 0)
+  end
 end
 
 function Job:_create_uv_options()
@@ -400,9 +429,14 @@ function Job:_execute()
     self:_user_on_start()
   end
 
+  self._shutdown_check = uv.new_check()
+  options.shutdown_check = self._shutdown_check
   self.handle, self.pid = uv.spawn(options.command, options, shutdown_factory(self, options))
 
   if not self.handle then
+    close_safely(self, "_shutdown_check")
+    self._shutdown_check = nil
+    self:_stop()
     error(debug.traceback("Failed to spawn process: " .. vim.inspect(self)))
   end
 

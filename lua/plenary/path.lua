@@ -103,7 +103,7 @@ local function _normalize_path(filename, cwd)
     local split_without_disk_name = function(filename_local)
       local parts = _split_by_separator(filename_local)
       -- Remove disk name part on Windows
-      if path.sep == "\\" and is_abs then
+      if path.sep == "\\" and is_absolute(filename_local, path.sep) then
         table.remove(parts, 1)
       end
       return parts
@@ -131,7 +131,7 @@ local function _normalize_path(filename, cwd)
 
     local prefix = ""
     if is_abs or #split_without_disk_name(cwd) == initial_up_count then
-      prefix = path.root(filename)
+      prefix = path.root(is_abs and filename or cwd)
     end
 
     out_file = prefix .. table.concat(parts, path.sep)

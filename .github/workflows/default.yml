@@ -4,41 +4,49 @@ on: [push, pull_request]
 
 jobs:
   run_tests:
-    name: unit tests
+    name: tests (${{ matrix.os }}, ${{ matrix.neovim }})
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: ubuntu-22.04
-            rev: nightly/nvim-linux-x86_64.tar.gz
+            neovim: v0.8.3
           - os: ubuntu-22.04
-            rev: v0.8.3/nvim-linux64.tar.gz
+            neovim: v0.9.5
           - os: ubuntu-22.04
-            rev: v0.9.5/nvim-linux64.tar.gz
-          - os: ubuntu-22.04
-            rev: v0.10.4/nvim-linux-x86_64.tar.gz
+            neovim: v0.10.4
+          - os: ubuntu-latest
+            neovim: stable
+          - os: ubuntu-latest
+            neovim: nightly
+          - os: macos-latest
+            neovim: stable
+          - os: windows-latest
+            neovim: stable
     steps:
       - uses: actions/checkout@v4
-      - run: date +%F > todays-date
-      - name: Restore cache for today's nightly.
-        uses: actions/cache@v4
+      - uses: rhysd/action-setup-vim@v1
         with:
-          path: _neovim
-          key: ${{ runner.os }}-${{ matrix.rev }}-${{ hashFiles('todays-date') }}
-      - name: Prepare
-        run: |
-          test -d _neovim || {
-            mkdir -p _neovim
-            curl -sL "https://github.com/neovim/neovim/releases/download/${{ matrix.rev }}" | tar xzf - --strip-components=1 -C "${PWD}/_neovim"
-          }
-
+          version: ${{ matrix.neovim }}
+          neovim: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
       - name: Run tests
+        shell: bash
         run: |
-          export PATH="${PWD}/_neovim/bin:${PATH}"
-          export VIM="${PWD}/_neovim/share/nvim/runtime"
+          if [[ "$RUNNER_OS" == "Windows" ]]; then
+            export PATH="/usr/bin:$PATH"
+          fi
           nvim --version
-          make test
+          nvim --headless --noplugin -u scripts/minimal.vim \
+            -c "PlenaryBustedDirectory tests/plenary/ {minimal_init = 'tests/minimal_init.vim', sequential = true, junit = 'test-results.xml'}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results-${{ matrix.os }}-${{ matrix.neovim }}
+          path: test-results.xml
 
   stylua:
     name: stylua

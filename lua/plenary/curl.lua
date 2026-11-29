@@ -11,7 +11,7 @@ all curl methods accepts
   raw          = "any additonal curl args, it must be an array/list." (array)
   dry_run      = "whether to return the args to be ran through curl." (boolean)
   output       = "where to download something." (filepath)
-  timeout      = "request timeout in mseconds" (number)
+  timeout      = "request timeout in milliseconds for sync and async requests, 0 disables it" (number)
   http_version = "HTTP version to use: 'HTTP/0.9', 'HTTP/1.0', 'HTTP/1.1', 'HTTP/2', or 'HTTP/3'" (string)
   proxy        = "[protocol://]host[:port] Use this proxy" (string)
   insecure     = "Allow insecure server connections" (boolean)
@@ -37,6 +37,7 @@ local F = require "plenary.functional"
 local J = require "plenary.job"
 local P = require "plenary.path"
 local compat = require "plenary.compat"
+local uv = vim.loop
 
 -- Utils ----------------------------------------------------
 -------------------------------------------------------------
@@ -60,28 +61,14 @@ util.kv_to_list = function(kv, prefix, sep)
   end, kv))
 end
 
-util.kv_to_str = function(kv, sep, kvsep)
+util.kv_to_str = function(kv, sep, kvsep, encode_keys)
   return F.join(
     F.kv_map(function(kvp)
-      return kvp[1] .. kvsep .. util.url_encode(kvp[2])
+      local key = encode_keys and util.url_encode(kvp[1]) or kvp[1]
+      return key .. kvsep .. util.url_encode(kvp[2])
     end, kv),
     sep
   )
-end
-
-util.gen_dump_path = function()
-  local path
-  local id = string.gsub("xxxx4xxx", "[xy]", function(l)
-    local v = (l == "x") and math.random(0, 0xf) or math.random(0, 0xb)
-    return string.format("%x", v)
-  end)
-  if P.path.sep == "\\" then
-    path = string.format("%s\\AppData\\Local\\Temp\\plenary_curl_%s.headers", os.getenv "USERPROFILE", id)
-  else
-    local temp_dir = os.getenv "XDG_RUNTIME_DIR" or "/tmp"
-    path = temp_dir .. "/plenary_curl_" .. id .. ".headers"
-  end
-  return { "-D", path }
 end
 
 -- Parsers ----------------------------------------------------
@@ -136,7 +123,7 @@ parse.curl_query = function(t)
   if not t then
     return
   end
-  return util.kv_to_str(t, "&", "=")
+  return util.kv_to_str(t, "&", "=", true)
 end
 
 parse.method = function(s)
@@ -170,7 +157,15 @@ parse.url = function(xs, q)
   end
   q = parse.curl_query(q)
   if type(xs) == "string" then
-    return q and xs .. "?" .. q or xs
+    if not q or q == "" then
+      return xs
+    end
+    local url, fragment = xs:match "^([^#]*)(.*)$"
+    local sep = "?"
+    if url:find("?", 1, true) then
+      sep = url:match "[?&]$" and "" or "&"
+    end
+    return url .. sep .. q .. fragment
   elseif type(xs) == "table" then
     error "Low level URL definition is not supported."
   end
@@ -239,6 +234,9 @@ parse.request = function(opts)
   append(parse.file(opts.in_file))
   append(parse.auth(opts.auth))
   append(parse.http_version(opts.http_version))
+  if opts.timeout then
+    append { "--max-time", string.format("%.3f", math.ceil(opts.timeout) / 1000) }
+  end
   append(opts.raw)
   if opts.output then
     table.insert(result, { "-o", opts.output })
@@ -265,7 +263,6 @@ parse.response = function(lines, dump_path, code)
   end
 
   local body = F.join(lines, "\n")
-  vim.loop.fs_unlink(dump_path)
 
   return {
     status = status or 0,
@@ -276,57 +273,107 @@ parse.response = function(lines, dump_path, code)
 end
 
 local request = function(specs)
-  local response = {}
-  local args, opts = parse.request(vim.tbl_extend("force", {
+  local asynchronous = specs.callback or specs.stream
+  local timeout = specs.timeout
+  if timeout == nil and not asynchronous then
+    timeout = 10000
+  end
+  if timeout ~= nil then
+    assert(type(timeout) == "number" and timeout >= 0 and timeout < math.huge, "timeout must be milliseconds")
+  end
+
+  local opts = vim.tbl_extend("force", {
     compressed = package.config:sub(1, 1) ~= "\\",
     dry_run = false,
-    dump = util.gen_dump_path(),
-  }, specs))
-
-  if opts.dry_run then
-    return args
-  end
-
-  local job_opts = {
-    command = vim.g.plenary_curl_bin_path or "curl",
-    args = args,
-  }
-
-  if opts.stream then
-    job_opts.on_stdout = opts.stream
-  end
-
-  job_opts.on_exit = function(j, code)
-    if code ~= 0 then
-      local stderr = vim.inspect(j:stderr_result())
-      local message = string.format("%s %s - curl error exit_code=%s stderr=%s", opts.method, opts.url, code, stderr)
-      if opts.on_error then
-        return opts.on_error {
-          message = message,
-          stderr = stderr,
-          exit = code,
-        }
-      else
-        error(message)
-      end
-    end
-    local output = parse.response(j:result(), opts.dump[2], code)
-    if opts.callback then
-      return opts.callback(output)
+  }, specs)
+  opts.timeout = timeout
+  local dump_path
+  if not opts.dump then
+    if opts.dry_run then
+      opts.dump = { "-D", vim.fn.tempname() }
     else
-      response = output
+      local template = assert(uv.os_tmpdir()) .. P.path.sep .. "plenary_curl_XXXXXX"
+      local fd, path = uv.fs_mkstemp(template)
+      assert(fd, path)
+      dump_path = path
+      uv.fs_close(fd)
+      opts.dump = { "-D", path }
     end
   end
-  local job = J:new(job_opts)
 
-  if opts.callback or opts.stream then
-    job:start()
-    return job
-  else
-    local timeout = opts.timeout or 10000
-    job:sync(timeout)
+  local response, request_error = {}, nil
+  local job
+  local ok, result = pcall(function()
+    local args = parse.request(opts)
+    if opts.dry_run then
+      return args
+    end
+
+    job = J:new {
+      command = vim.g.plenary_curl_bin_path or "curl",
+      args = args,
+      on_stdout = opts.stream,
+      on_exit = function(j, code, signal)
+        local parsed, output
+        if code == 0 and signal == 0 then
+          parsed, output = pcall(parse.response, j:result(), opts.dump[2], code)
+        else
+          local stderr = vim.inspect(j:stderr_result())
+          output = {
+            message = string.format(
+              "%s %s - curl error exit_code=%s signal=%s stderr=%s",
+              opts.method or "",
+              opts.url or "",
+              code,
+              signal,
+              stderr
+            ),
+            stderr = stderr,
+            exit = code,
+            signal = signal,
+          }
+        end
+        uv.fs_unlink(opts.dump[2])
+        if not parsed then
+          local err = type(output) == "table" and output or { message = tostring(output), exit = code }
+          if opts.on_error then
+            opts.on_error(err)
+          elseif asynchronous then
+            error(err.message)
+          else
+            request_error = err.message
+          end
+        elseif opts.callback then
+          opts.callback(output)
+        else
+          response = output
+        end
+      end,
+    }
+
+    if asynchronous then
+      job:start()
+      return job
+    end
+
+    -- curl enforces the transfer deadline. Give the process time to report its exit status.
+    job:sync(timeout == 0 and 2147483647 or math.ceil(timeout) + 1000)
+    if request_error then
+      error(request_error, 0)
+    end
     return response
+  end)
+  if not ok then
+    if job then
+      job:cancel "sigkill"
+    end
+    if dump_path then
+      uv.fs_unlink(dump_path)
+    end
+    error(result, 0)
   end
+
+  return result
 end
 
 -- Main ----------------------------------------------------

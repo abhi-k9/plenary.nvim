@@ -1,16 +1,8 @@
 # plenary.nvim
 
----
-
-## Important Notice
-
-This repository is no longer actively maintained and will be officially archived soon.
-
-* Critical bugs may still be addressed until **2026-06-30**
-* No new features will be added
-* Ongoing support should not be expected
-
----
+This maintenance fork provides compatibility fixes and new tools for Neovim
+plugins that depend on the `plenary.*` modules. It supports Neovim 0.8.3 and
+later. See [FORK.md](FORK.md) for the upstream base and test dependencies.
 
 All the lua functions I don't want to write twice.
 
@@ -18,24 +10,21 @@ All the lua functions I don't want to write twice.
 >
 >     full; complete; entire; absolute; unqualified.
 
-Note that this library is useless outside of Neovim since it requires Neovim functions. It should be usable with any recent version of Neovim though.
-
-~~At the moment, it is very much in pre-alpha :smile: Expect changes to the way some functions are structured. I'm hoping to finish some document generators to provide better documentation for people to use and consume and then at some point we'll stabilize on a few more stable APIs.~~
-
 ## Installation
 
-[![LuaRocks](https://img.shields.io/luarocks/v/Conni2461/plenary.nvim?logo=lua&color=purple)](https://luarocks.org/modules/Conni2461/plenary.nvim)
+Use `abhi-k9/plenary.nvim` as the plugin repository, including in dependency
+declarations for plugins that use Plenary.
 
-Using [plug](https://github.com/junegunn/vim-plug):
+With [lazy.nvim](https://github.com/folke/lazy.nvim)
+
+```lua
+{ "abhi-k9/plenary.nvim" }
+```
+
+With [vim-plug](https://github.com/junegunn/vim-plug)
 
 ```vim
-Plug 'nvim-lua/plenary.nvim'
-```
-
-Using [packer](https://github.com/wbthomason/packer.nvim):
-
-```
-use "nvim-lua/plenary.nvim"
+Plug 'abhi-k9/plenary.nvim'
 ```
 
 ## Modules
@@ -187,6 +176,10 @@ Job:new({
 }):sync() -- or start()
 ```
 
+Call `job:cancel()` to send SIGTERM to a running process. Pass a signal name or
+number to use a different signal. It returns true when the signal is sent.
+The regular `on_exit(job, code, signal)` callback runs once the child exits.
+
 ### plenary.path
 
 A Lua module that implements a bunch of the things from `pathlib` from Python, so that paths are easy to work with.
@@ -195,15 +188,25 @@ A Lua module that implements a bunch of the things from `pathlib` from Python, s
 
 `plenary.scandir` is fast recursive file operations. It is similar to unix `find` or `fd` in that it can do recursive scans over a given directory, or a set of directories.
 
-It offers a wide range of opts for limiting the depth, show hidden and more. `plenary.scan_dir` can be ran synchronously and asynchronously and offers `on_insert(file, typ)` and `on_exit(files)` callbacks. `on_insert(file, typ)` is available for both while `on_exit(files)` is only available for async.
+Both `scan_dir` and `scan_dir_async` accept depth, hidden-file, and search
+filters. The async scanner calls `on_exit(results, cancelled)` once when it
+finishes. If a directory cannot be scanned, it continues with the remaining
+directories and reports the error via `on_error(err, path)` when supplied.
 
 ```lua
-local scan = require'plenary.scandir'
-scan.scan_dir('.', { hidden = true, depth = 2 })
+local scan = require "plenary.scandir"
+local handle = scan.scan_dir_async(".", {
+  depth = 2,
+  collect = false,
+  on_insert = function(path, kind)
+    -- Consume each match. With collect=false, on_exit receives an empty list.
+  end,
+})
+-- Call handle:cancel() when the scan is no longer needed.
 ```
 
-This module also offers `ls -la` sync and async functions that will return a formated string for all files in the directory.
-Why? Just for fun
+Scanner callbacks run in the libuv context. Use `vim.schedule_wrap` for
+callbacks that need Neovim APIs restricted to the main loop.
 
 ### plenary.context_manager
 
@@ -252,10 +255,14 @@ configuration. Otherwise it is a Lua option table with the following fields:
 - `minimal_init`: as for `init`, but also run the neovim instance with `--noplugin`
 - `sequential`: whether to run tests sequentially (default is to run in parallel)
 - `keep_going`: if `sequential`, whether to continue on test failure (default true)
-- `timeout`: controls the maximum time allotted to each job in parallel or
-  sequential operation (defaults to 50,000 milliseconds)
+- `timeout`: maximum wait per spec in sequential mode or for the batch in parallel mode, in milliseconds (default 50,000)
+- `filter`: case-sensitive literal substring of the full test name
+- `junit`: path to write an XML report
+- `allow_empty`: allow a valid directory with no specs or a filter with no matches (default false)
 
-The exit code is 0 when success and 1 when fail, so you can use it easily in a `Makefile`!
+Both commands accept the option table. For example, run one test by name with
+`:PlenaryBustedFile tests/example_spec.lua { filter = "handles an empty file" }`.
+Headless runs exit with status 0 on success and 1 on failure.
 
 
 NOTE:

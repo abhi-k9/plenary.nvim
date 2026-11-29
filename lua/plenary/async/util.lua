@@ -22,23 +22,26 @@ M.sleep = a.wrap(defer_swapped, 2)
 M.block_on = function(async_function, timeout)
   async_function = M.protected(async_function)
 
-  local stat
-  local ret = {}
+  local stat, ret, count
 
-  a.run(async_function, function(stat_, ...)
-    stat = stat_
+  a.run(async_function, function(ok, ...)
+    stat = ok
     ret = { ... }
+    count = select("#", ...)
   end)
 
-  vim.wait(timeout or 2000, function()
+  local finished, reason = vim.wait(timeout or 2000, function()
     return stat ~= nil
   end, 20, false)
 
-  if stat == false then
-    error(string.format("Blocking on future timed out or was interrupted.\n%s", unpack(ret)))
+  if not finished then
+    error(reason == -2 and "Blocking on future was interrupted" or "Blocking on future timed out")
+  end
+  if not stat then
+    error(ret[1], 0)
   end
 
-  return unpack(ret)
+  return unpack(ret, 1, count)
 end
 
 ---@see M.block_on
