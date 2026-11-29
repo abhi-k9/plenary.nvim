@@ -3,7 +3,7 @@ local Job = require "plenary.job"
 local Timing = {}
 
 function Timing:log(name)
-  self[name] = vim.loop.uptime()
+  self[name] = vim.loop.hrtime() / 1e9
 end
 
 function Timing:check(from, to, min_elapsed)

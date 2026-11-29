@@ -1,5 +1,15 @@
 local Job = require "plenary.job"
 
+local function env_results(lines)
+  if vim.fn.has "win32" == 0 then
+    return lines
+  end
+  -- libuv and the Windows C runtime add environment entries needed by child processes.
+  return vim.tbl_filter(function(line)
+    return line:match "^[ABCabc]="
+  end, lines)
+end
+
 local has_all_executables = function(execs)
   for _, e in ipairs(execs) do
     if vim.fn.executable(e) == 0 then
@@ -126,7 +136,7 @@ describe("Job", function()
       local job = Job:new {
         command = "printf",
 
-        args = { "test1\ntest2\n" },
+        args = { [[test1\ntest2\n]] },
 
         on_stdout = function(_, data)
           table.insert(results, data)
@@ -144,7 +154,7 @@ describe("Job", function()
       local job = Job:new {
         command = "printf",
 
-        args = { "test1\ntest2" },
+        args = { [[test1\ntest2]] },
 
         on_stdout = function(_, data)
           table.insert(results, data)
@@ -171,7 +181,7 @@ describe("Job", function()
 
       job:sync()
 
-      assert.are.same(job:result(), { "A=100" })
+      assert.are.same(env_results(job:result()), { "A=100" })
       assert.are.same(job:result(), results)
     end)
 
@@ -187,7 +197,7 @@ describe("Job", function()
 
       job:sync()
 
-      assert.are.same(job:result(), { "A=100", "B=test" })
+      assert.are.same(env_results(job:result()), { "A=100", "B=test" })
       assert.are.same(job:result(), results)
     end)
 
@@ -203,7 +213,7 @@ describe("Job", function()
 
       job:sync()
 
-      assert.are.same(job:result(), { "A=100" })
+      assert.are.same(env_results(job:result()), { "A=100" })
       assert.are.same(job:result(), results)
     end)
 
@@ -219,7 +229,7 @@ describe("Job", function()
 
       job:sync()
 
-      assert.are.same(job:result(), { "A=This is a long env var" })
+      assert.are.same(env_results(job:result()), { "A=This is a long env var" })
       assert.are.same(job:result(), results)
     end)
 
@@ -235,7 +245,7 @@ describe("Job", function()
 
       job:sync()
 
-      assert.are.same(job:result(), { "A=This is a long env var" })
+      assert.are.same(env_results(job:result()), { "A=This is a long env var" })
       assert.are.same(job:result(), results)
     end)
 
@@ -253,7 +263,7 @@ describe("Job", function()
 
       local expected = { "A=100", "B=test" }
       local found = { false, false }
-      for k, v in ipairs(job:result()) do
+      for k, v in ipairs(env_results(job:result())) do
         for _, w in ipairs(expected) do
           if v == w then
             found[k] = true
@@ -279,7 +289,7 @@ describe("Job", function()
 
       local expected = { "A=100", "B=test" }
       local found = { false, false }
-      for k, v in ipairs(job:result()) do
+      for k, v in ipairs(env_results(job:result())) do
         for _, w in ipairs(expected) do
           if v == w then
             found[k] = true
@@ -381,11 +391,11 @@ describe("Job", function()
       third_job:wait()
       fourth_job:wait()
 
-      assert.are.same({ "a=1", "b=2", "c=3" }, results)
-      assert.are.same({ "a=1" }, first_job:result())
-      assert.are.same({ "b=2" }, second_job:result())
+      assert.are.same({ "a=1", "b=2", "c=3" }, env_results(results))
+      assert.are.same({ "a=1" }, env_results(first_job:result()))
+      assert.are.same({ "b=2" }, env_results(second_job:result()))
       assert.are.same(1, third_job.code)
-      assert.are.same({ "c=3" }, fourth_job:result())
+      assert.are.same({ "c=3" }, env_results(fourth_job:result()))
     end)
 
     it("should only run the next job on success when using and_then_on_success", function()
@@ -425,9 +435,9 @@ describe("Job", function()
       second_job:wait()
       third_job:wait()
 
-      assert.are.same({ "a=1", "b=2" }, results)
-      assert.are.same({ "a=1" }, first_job:result())
-      assert.are.same({ "b=2" }, second_job:result())
+      assert.are.same({ "a=1", "b=2" }, env_results(results))
+      assert.are.same({ "a=1" }, env_results(first_job:result()))
+      assert.are.same({ "b=2" }, env_results(second_job:result()))
       assert.are.same(1, third_job.code)
       assert.are.same(nil, fourth_job.handle, "Job never started")
     end)
@@ -463,8 +473,8 @@ describe("Job", function()
 
       assert.are.same(1, first_job.code)
       assert.are.same(1, ret)
-      assert.are.same({ "a=1" }, results)
-      assert.are.same({ "a=1" }, second_job:result())
+      assert.are.same({ "a=1" }, env_results(results))
+      assert.are.same({ "a=1" }, env_results(second_job:result()))
       assert.are.same(nil, third_job.handle, "Job never started")
     end)
 
@@ -494,8 +504,8 @@ describe("Job", function()
       first_job:sync()
       second_job:wait()
 
-      assert.are.same({ "a=1" }, results)
-      assert.are.same({ "a=1" }, first_job:result())
+      assert.are.same({ "a=1" }, env_results(results))
+      assert.are.same({ "a=1" }, env_results(first_job:result()))
       assert.are.same(1, second_job.code)
       assert.are.same(11, code)
     end)
@@ -527,8 +537,8 @@ describe("Job", function()
       first_job:sync()
       second_job:wait()
 
-      assert.are.same({ "a=1" }, results)
-      assert.are.same({ "a=1" }, first_job:result())
+      assert.are.same({ "a=1" }, env_results(results))
+      assert.are.same({ "a=1" }, env_results(first_job:result()))
       assert.are.same(1, second_job.code)
       assert.are.same(10, code)
       assert.are.same(nil, third_job.handle)
@@ -562,8 +572,8 @@ describe("Job", function()
       local _, ret = first_job:sync()
       second_job:wait()
 
-      assert.are.same({ "a=1" }, results)
-      assert.are.same({ "a=1" }, second_job:result())
+      assert.are.same({ "a=1" }, env_results(results))
+      assert.are.same({ "a=1" }, env_results(second_job:result()))
       assert.are.same(1, ret)
       assert.are.same(1, first_job.code)
       assert.are.same(1, code)

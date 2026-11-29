@@ -1,8 +1,10 @@
-"""Loopback HTTP fixture for curl_spec.lua. Print the ephemeral port on startup."""
+"""Loopback HTTP fixture for curl_spec.lua. Write its port to the readiness file."""
 
 import base64
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from sys import argv
 from time import sleep
 from urllib.parse import parse_qsl, urlsplit
 
@@ -58,5 +60,5 @@ class EchoHandler(BaseHTTPRequestHandler):
 
 
 with ThreadingHTTPServer(("127.0.0.1", 0), EchoHandler) as server:
-    print(server.server_port, flush=True)
+    Path(argv[1]).write_text(str(server.server_port), encoding="ascii")
     server.serve_forever()

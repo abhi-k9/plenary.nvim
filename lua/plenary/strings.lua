@@ -58,6 +58,9 @@ M.strcharpart = (function()
       local start_byte = advance(first)
       return str:sub(start_byte, stop and advance(stop) - 1 or #str)
     end
+    if charlen == nil then
+      return vim.fn.strcharpart(str, nchar)
+    end
     return vim.fn.strcharpart(str, nchar, charlen)
   end
 
