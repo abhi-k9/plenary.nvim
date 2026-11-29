@@ -28,6 +28,31 @@ describe("strings", function()
   end)
 
   describe("strcharpart", function()
+    it("slices UTF-8 character ranges in a fast callback without FFI", function()
+      local chunk = assert(loadfile "lua/plenary/strings.lua")
+      setfenv(chunk, setmetatable({ jit = false }, { __index = _G }))
+      local fallback = chunk()
+      local done, err
+      local timer = vim.loop.new_timer()
+      timer:start(0, 0, function()
+        timer:close()
+        local ok, message = pcall(function()
+          assert(fallback.strcharpart("雪abc", 1, 2) == "ab")
+          assert(fallback.strcharpart("雪abc", 1) == "abc")
+          assert(fallback.strcharpart("雪abc", -1, 2) == "雪")
+          assert(fallback.truncate("test string", 5, "...", 1) == "te...")
+        end)
+        if not ok then
+          err = message
+        end
+        done = true
+      end)
+      assert(vim.wait(2000, function()
+        return done
+      end))
+      assert.is_nil(err)
+    end)
+
     for _, case in ipairs {
       { args = { "abcde", 2 }, expected = "cde" },
       { args = { "abcde", 2, 2 }, expected = "cd" },

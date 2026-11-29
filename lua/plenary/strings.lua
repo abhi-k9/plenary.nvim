@@ -40,7 +40,23 @@ end)()
 M.strcharpart = (function()
   local fallback = function(str, nchar, charlen)
     if vim.in_fast_event() then
-      return str:sub(nchar + 1, charlen)
+      -- strcharpart uses a character offset and length, while sub uses byte
+      -- offsets and an inclusive end. Vimscript is unavailable in fast events.
+      local first = math.max(nchar, 0)
+      local stop = charlen and nchar + charlen
+      if stop and stop <= first then
+        return ""
+      end
+      local byte, index = 1, 0
+      local function advance(target)
+        while index < target and byte <= #str do
+          byte = str:find("[^\128-\191]", byte + 1) or (#str + 1)
+          index = index + 1
+        end
+        return byte
+      end
+      local start_byte = advance(first)
+      return str:sub(start_byte, stop and advance(stop) - 1 or #str)
     end
     return vim.fn.strcharpart(str, nchar, charlen)
   end
