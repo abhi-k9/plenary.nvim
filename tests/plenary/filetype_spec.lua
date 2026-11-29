@@ -1,6 +1,18 @@
 local filetype = require "plenary.filetype"
 
 describe("filetype", function()
+  it("honors fs_access=false without changing the caller's options", function()
+    local opts = { fs_access = false }
+    local path = vim.fn.tempname()
+    vim.fn.writefile({ "#!/usr/bin/env python3" }, path)
+    local detected = filetype.detect(path, opts)
+    local default = filetype.detect(path)
+    vim.fn.delete(path)
+    assert.are.same("", detected)
+    assert.are.same("python", default)
+    assert.are.same({ fs_access = false }, opts)
+  end)
+
   describe("_get_extension_parts", function()
     it("should find stuff with underscores", function()
       assert.are.same({ "py" }, filetype._get_extension_parts "__init__.py")

@@ -158,9 +158,8 @@ end
 ---     - fs_access (bool, default=true): Should check a file if it exists
 filetype.detect = function(filepath, opts)
   opts = opts or {}
-  opts.fs_access = opts.fs_access or true
 
-  if type(filepath) ~= string then
+  if type(filepath) ~= "string" then
     filepath = tostring(filepath)
   end
 
@@ -171,7 +170,7 @@ filetype.detect = function(filepath, opts)
 
   match = filetype.detect_from_extension(filepath)
 
-  if opts.fs_access and Path:new(filepath):exists() then
+  if opts.fs_access ~= false and Path:new(filepath):exists() then
     if match == "" then
       match = filetype.detect_from_shebang(filepath)
       if match ~= "" then

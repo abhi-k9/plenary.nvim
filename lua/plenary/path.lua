@@ -339,22 +339,35 @@ function Path:expand()
   return expanded and expanded or error "Path not valid"
 end
 
+local function relative_comparison_path(name)
+  if path.sep == "\\" then
+    local native = name:gsub("/", path.sep)
+    -- clean collapses doubled separators. Retain the initial UNC pair.
+    if native:sub(1, 2) == [[\\]] then
+      return path.sep .. clean(native)
+    end
+    return clean(native)
+  end
+  return clean(name)
+end
+
 function Path:make_relative(cwd)
   if is_uri(self.filename) then
     return self.filename
   end
 
-  self.filename = clean(self.filename)
-  cwd = clean(F.if_nil(cwd, self._cwd, cwd))
-  if self.filename == cwd then
+  local filename = relative_comparison_path(self.filename)
+  cwd = relative_comparison_path(F.if_nil(cwd, self._cwd, cwd))
+  if filename == cwd then
     self.filename = "."
   else
-    if cwd:sub(#cwd, #cwd) ~= path.sep then
+    if cwd:sub(-1) ~= path.sep then
       cwd = cwd .. path.sep
     end
-
-    if self.filename:sub(1, #cwd) == cwd then
-      self.filename = self.filename:sub(#cwd + 1, -1)
+    if filename:sub(1, #cwd) == cwd then
+      self.filename = filename:sub(#cwd + 1)
+    elseif path.sep == "/" or not self.filename:find("/", 1, true) then
+      self.filename = filename
     end
   end
 
