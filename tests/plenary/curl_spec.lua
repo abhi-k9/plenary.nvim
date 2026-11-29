@@ -131,6 +131,46 @@ describe("CURL Wrapper:", function()
     end)
   end)
 
+  describe("timeouts and cleanup", function()
+    it("enforces a synchronous deadline and cleans the header file", function()
+      local dump = vim.fn.tempname()
+      local response_error
+      curl.get(base_url .. "/slow", {
+        timeout = 100,
+        dump = { "-D", dump },
+        on_error = function(err)
+          response_error = err
+        end,
+      })
+      assert(response_error)
+      eq(28, response_error.exit)
+      eq(0, vim.fn.filereadable(dump))
+    end)
+
+    it("enforces an asynchronous deadline and cleans the header file", function()
+      local response_error, response
+      local job = curl.get(base_url .. "/slow", {
+        timeout = 100,
+        callback = function(result)
+          response = result
+        end,
+        on_error = function(err)
+          response_error = err
+        end,
+      })
+      job:wait(2500)
+      eq(nil, response)
+      assert(response_error)
+      eq(28, response_error.exit)
+      eq(0, vim.fn.filereadable(job.args[3]))
+    end)
+
+    it("encodes query keys and appends before a fragment", function()
+      local res = curl.get(base_url .. "/get?old=1#fragment", { query = { ["two words"] = "a+b" } })
+      eq({ old = "1", ["two words"] = "a+b" }, vim.json.decode(res.body).args)
+    end)
+  end)
+
   describe("POST", function() --------------------------------------------------
     it("sends raw string", function()
       local res = curl.post(base_url .. "/post", {

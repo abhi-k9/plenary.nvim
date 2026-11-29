@@ -1,9 +1,9 @@
 local Path = require "plenary.path"
 local Job = require "plenary.job"
 
-local f = require "plenary.functional"
 local log = require "plenary.log"
 local win_float = require "plenary.window.float"
+local uv = vim.loop
 
 local headless = require("plenary.nvim_meta").is_headless
 
@@ -31,13 +31,37 @@ local get_nvim_output = function(job_id)
   end)
 end
 
-function harness.test_directory_command(command)
-  local split_string = vim.split(command, " ")
-  local directory = vim.fn.expand(table.remove(split_string, 1))
+local function command_args(command)
+  local pathname, options = command:match "^(.-)%s+({.*})%s*$"
+  local opts = options and assert(loadstring("return " .. options))() or nil
+  pathname = pathname or command
+  if not uv.fs_stat(pathname) then
+    pathname = vim.fn.expand(pathname)
+  end
+  return pathname, opts
+end
 
-  local opts = assert(loadstring("return " .. table.concat(split_string, " ")))()
+local function error_suite(file, message)
+  return {
+    file = file,
+    results = { errs = { { descriptions = { "Run spec" }, msg = message } } },
+  }
+end
 
-  return harness.test_directory(directory, opts)
+local function finalize(opts, suites, failure, message)
+  if message then
+    print(message)
+  end
+  if opts.junit then
+    local ok, err = pcall(require("plenary.test_report").write, opts.junit, suites)
+    if not ok then
+      print(err)
+      failure = true
+    end
+  end
+  if headless then
+    return vim.cmd(failure and "1cq" or "0cq")
+  end
 end
 
 local function test_paths(paths, opts)
@@ -51,7 +75,11 @@ local function test_paths(paths, opts)
     timeout = 50000,
   }, opts or {})
 
-  vim.env.PLENARY_TEST_TIMEOUT = opts.timeout
+  assert(opts.filter == nil or type(opts.filter) == "string", "filter must be a string")
+  assert(opts.junit == nil or type(opts.junit) == "string", "junit must be a path")
+  if #paths == 0 then
+    return finalize(opts, {}, not opts.allow_empty, "No *_spec.lua files found")
+  end
 
   local res = {}
   if not headless then
@@ -75,15 +103,92 @@ local function test_paths(paths, opts)
   end
 
   local outputter = headless and print_output or get_nvim_output(res.job_id)
+  local report_dir
+  if opts.filter or opts.junit then
+    report_dir = vim.fn.tempname()
+    vim.fn.mkdir(report_dir, "p", 448)
+  end
 
-  local path_len = #paths
+  local attempted = {}
   local failure = false
+  local timer
+  local finished = false
+  local remaining = #paths
 
-  local jobs = vim.tbl_map(function(p)
+  local function finish()
+    if finished then
+      return
+    end
+    finished = true
+    if timer then
+      timer:close()
+    end
+
+    local suites = {}
+    local matches = 0
+    for _, job in ipairs(attempted) do
+      local file = job.nvim_busted_path
+      if job.test_error then
+        table.insert(suites, error_suite(file, job.test_error))
+      elseif report_dir then
+        local ok, result = pcall(function()
+          return vim.json.decode(table.concat(vim.fn.readfile(job.test_report), "\n"))
+        end)
+        if ok and type(result) == "table" then
+          table.insert(suites, { file = file, results = result })
+          matches = matches + #result.pass + #result.fail + #result.pending
+        else
+          local message = "No test results from " .. file
+          table.insert(suites, error_suite(file, message))
+          print(message)
+          failure = true
+        end
+      end
+    end
+    if report_dir then
+      vim.fn.delete(report_dir, "rf")
+    end
+
+    local message
+    if not failure and opts.filter and matches == 0 and not opts.allow_empty then
+      message = "No tests matched " .. vim.inspect(opts.filter)
+      failure = true
+    end
+    return finalize(opts, suites, failure, message)
+  end
+
+  local function complete(job, err)
+    if job.test_done then
+      return
+    end
+    job.test_done = true
+    job.test_error = err
+    remaining = remaining - 1
+    failure = failure or err ~= nil or job.code ~= 0 or job.signal ~= 0
+    if err then
+      outputter(res.bufnr, err)
+    end
+  end
+
+  local function stop_unfinished()
+    for _, job in ipairs(attempted) do
+      if not job.test_done then
+        job:cancel "sigkill"
+        complete(job, "Timed out running " .. job.nvim_busted_path)
+      end
+    end
+  end
+
+  log.debug "Running..."
+  for i, p in ipairs(paths) do
     local args = {
       "--headless",
+      "--cmd",
+      "let $PLENARY_TEST_TIMEOUT = " .. vim.inspect(tostring(opts.timeout)),
       "-c",
-      "set rtp+=.," .. vim.fn.escape(plenary_dir, " ") .. " | runtime plugin/plenary.vim",
+      "lua vim.opt.runtimepath:append('.') vim.opt.runtimepath:append("
+        .. vim.inspect(plenary_dir)
+        .. ") vim.cmd('runtime plugin/plenary.vim')",
     }
 
     if minimal then
@@ -92,134 +197,157 @@ local function test_paths(paths, opts)
         table.insert(args, "-u")
         table.insert(args, opts.minimal_init)
       end
-    elseif opts.init ~= nil then
+    elseif opts.init then
       table.insert(args, "-u")
       table.insert(args, opts.init)
     end
 
+    local file = p:absolute()
+    local child_report = report_dir and (report_dir .. "/" .. i .. ".json")
     table.insert(args, "-c")
-    table.insert(args, string.format('lua require("plenary.busted").run("%s")', p:absolute():gsub("\\", "\\\\")))
+    table.insert(
+      args,
+      string.format(
+        'lua require("plenary.busted").run(%s, %s)',
+        vim.inspect(file),
+        vim.inspect({ filter = opts.filter, report = child_report }, { newline = " ", indent = "" })
+      )
+    )
+
+    local function output_single(_, data)
+      if #paths == 1 and data ~= nil then
+        outputter(res.bufnr, data)
+      end
+    end
 
     local job = Job:new {
       command = opts.nvim_cmd,
       args = args,
-
-      -- Can be turned on to debug
-      on_stdout = function(_, data)
-        if path_len == 1 then
-          outputter(res.bufnr, data)
+      skip_validation = true,
+      on_stdout = output_single,
+      on_stderr = output_single,
+      on_exit = vim.schedule_wrap(function(j)
+        if #paths ~= 1 then
+          for _, stream in ipairs { j:stderr_result(), j:result() } do
+            for _, line in ipairs(stream) do
+              outputter(res.bufnr, line)
+            end
+          end
         end
-      end,
-
-      on_stderr = function(_, data)
-        if path_len == 1 then
-          outputter(res.bufnr, data)
+        complete(j)
+        if not headless and not opts.sequential and remaining == 0 then
+          finish()
         end
-      end,
-
-      on_exit = vim.schedule_wrap(function(j_self, _, _)
-        if path_len ~= 1 then
-          outputter(res.bufnr, unpack(j_self:stderr_result()))
-          outputter(res.bufnr, unpack(j_self:result()))
-        end
-
-        vim.cmd "mode"
       end),
     }
-    job.nvim_busted_path = p.filename
-    return job
-  end, paths)
+    job.nvim_busted_path = file
+    job.test_report = child_report
+    table.insert(attempted, job)
+    outputter(res.bufnr, "Scheduling: " .. file)
 
-  log.debug "Running..."
-  for i, j in ipairs(jobs) do
-    outputter(res.bufnr, "Scheduling: " .. j.nvim_busted_path)
-    j:start()
-    if opts.sequential then
-      log.debug("... Sequential wait for job number", i)
-      if not Job.join(j, opts.timeout) then
-        log.debug("... Timed out job number", i)
-        failure = true
-        pcall(function()
-          j.handle:kill(15) -- SIGTERM
-        end)
-      else
-        log.debug("... Completed job number", i, j.code, j.signal)
-        failure = failure or j.code ~= 0 or j.signal ~= 0
-      end
-      if failure and not opts.keep_going then
-        break
-      end
+    local ok, err = pcall(job.start, job)
+    if not ok then
+      complete(job, tostring(err))
+    elseif opts.sequential and not vim.wait(opts.timeout, function()
+      return job.test_done
+    end) then
+      stop_unfinished()
+    end
+    if opts.sequential and failure and not opts.keep_going then
+      break
     end
   end
 
-  -- TODO: Probably want to let people know when we've completed everything.
-  if not headless then
-    return
+  if not opts.sequential and remaining > 0 then
+    if headless then
+      if not vim.wait(opts.timeout, function()
+        return remaining == 0
+      end) then
+        stop_unfinished()
+      end
+    else
+      timer = vim.defer_fn(function()
+        timer = nil
+        stop_unfinished()
+        finish()
+      end, opts.timeout)
+      return
+    end
   end
 
-  if not opts.sequential then
-    table.insert(jobs, opts.timeout)
-    log.debug "... Parallel wait"
-    Job.join(unpack(jobs))
-    log.debug "... Completed jobs"
-    table.remove(jobs, table.getn(jobs))
-    failure = f.any(function(_, v)
-      return v.code ~= 0
-    end, jobs)
-  end
-  vim.wait(100)
-
+  -- Flush output scheduled by the final child before exiting Neovim.
   if headless then
-    if failure then
-      return vim.cmd "1cq"
-    end
-
-    return vim.cmd "0cq"
+    local flushed = false
+    vim.schedule(function()
+      flushed = true
+    end)
+    vim.wait(100, function()
+      return flushed
+    end)
   end
+  return finish()
 end
 
 function harness.test_directory(directory, opts)
   print "Starting..."
-  directory = directory:gsub("\\", "/")
-  local paths = harness._find_files_to_run(directory)
-
-  -- Paths work strangely on Windows, so lets have abs paths
-  if vim.fn.has "win32" == 1 or vim.fn.has "win64" == 1 then
-    paths = vim.tbl_map(function(p)
-      return Path:new(directory, p.filename)
-    end, paths)
+  local paths, err = harness._find_files_to_run(directory)
+  if not paths then
+    local message = string.format("Could not discover tests in %s: %s", directory, err)
+    return finalize(opts or {}, { error_suite(directory, message) }, true, message)
   end
-
-  test_paths(paths, opts)
+  return test_paths(paths, opts)
 end
 
-function harness.test_file(filepath)
-  test_paths { Path:new(filepath) }
+function harness.test_directory_command(command)
+  return harness.test_directory(command_args(command))
+end
+
+function harness.test_file(filepath, opts)
+  return test_paths({ Path:new(filepath) }, opts)
+end
+
+function harness.test_file_command(command)
+  return harness.test_file(command_args(command))
 end
 
 function harness._find_files_to_run(directory)
-  local finder
-  if vim.fn.has "win32" == 1 or vim.fn.has "win64" == 1 then
-    -- On windows use powershell Get-ChildItem instead
-    local cmd = vim.fn.executable "pwsh.exe" == 1 and "pwsh" or "powershell"
-    finder = Job:new {
-      command = cmd,
-      args = { "-NoProfile", "-Command", [[Get-ChildItem -Recurse -n -Filter "*_spec.lua"]] },
-      cwd = directory,
-    }
-  else
-    -- everywhere else use find
-    finder = Job:new {
-      command = "find",
-      args = { directory, "-type", "f", "-name", "*_spec.lua" },
-    }
+  local dirs, files = { directory }, {}
+  local i = 1
+  while i <= #dirs do
+    local root = dirs[i]
+    local prefix = root:sub(-1) == "/" and root or root .. "/"
+    local entries, err = uv.fs_scandir(root)
+    if not entries then
+      return nil, err
+    end
+    while true do
+      local name, kind = uv.fs_scandir_next(entries)
+      if not name then
+        break
+      end
+      local filename = prefix .. name
+      if not kind then
+        local stat, stat_err = uv.fs_lstat(filename)
+        if not stat then
+          return nil, stat_err
+        end
+        kind = stat.type
+      end
+      if kind == "directory" then
+        table.insert(dirs, filename)
+      elseif kind == "file" and name:sub(-9) == "_spec.lua" then
+        table.insert(files, filename)
+      end
+    end
+    i = i + 1
   end
-
-  return vim.tbl_map(Path.new, finder:sync(vim.env.PLENARY_TEST_TIMEOUT))
+  table.sort(files)
+  return vim.tbl_map(Path.new, files)
 end
 
 function harness._run_path(test_type, directory)
-  local paths = harness._find_files_to_run(directory)
+  local paths, err = harness._find_files_to_run(directory)
+  assert(paths, err)
 
   local bufnr = 0
   local win_id = 0

@@ -2,7 +2,8 @@
 
 import base64
 import json
-from http.server import BaseHTTPRequestHandler, HTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from time import sleep
 from urllib.parse import parse_qsl, urlsplit
 
 
@@ -13,7 +14,11 @@ class EchoHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.wfile.write(data)
+        except (BrokenPipeError, ConnectionResetError):
+            # Clients exercising timeout behavior may close before the response.
+            pass
 
     def do_GET(self):
         url = urlsplit(self.path)
@@ -23,6 +28,9 @@ class EchoHandler(BaseHTTPRequestHandler):
             expected = base64.b64encode(b"postman:password").decode()
             ok = self.headers.get("Authorization") == "Basic " + expected
             self.respond(200 if ok else 401, {"authenticated": ok})
+        elif url.path == "/slow":
+            sleep(0.75)
+            self.respond(200, {"ok": True})
         elif url.path == "/download":
             self.respond(200, "fixture download")
         else:
@@ -49,6 +57,6 @@ class EchoHandler(BaseHTTPRequestHandler):
         self.respond(200, {})
 
 
-with HTTPServer(("127.0.0.1", 0), EchoHandler) as server:
+with ThreadingHTTPServer(("127.0.0.1", 0), EchoHandler) as server:
     print(server.server_port, flush=True)
     server.serve_forever()

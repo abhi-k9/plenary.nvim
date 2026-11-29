@@ -13,16 +13,20 @@ local function get_trace(element, level, msg)
   local thisdir = dirname(debug.getinfo(1, "Sl").source, ":h")
   local info = debug.getinfo(level, "Sl")
   while
-    info.what == "C"
-    or info.short_src:match "luassert[/\\].*%.lua$"
-    or (info.source:sub(1, 1) == "@" and thisdir == dirname(info.source))
+    info
+    and (
+      info.what == "C"
+      or info.short_src:match "luassert[/\\].*%.lua$"
+      or (info.source:sub(1, 1) == "@" and thisdir == dirname(info.source))
+    )
   do
     level = level + 1
     info = debug.getinfo(level, "Sl")
   end
 
+  info = info or {}
   info.traceback = debug.traceback("", level)
-  info.message = msg
+  info.message = tostring(msg)
 
   -- local file = busted.getFile(element)
   local file = false
@@ -43,7 +47,8 @@ end
 
 local mod = {}
 
-local results = {}
+local results = { pass = {}, fail = {}, errs = {}, pending = {} }
+local filter
 local current_description = {}
 local current_before_each = {}
 local current_after_each = {}
@@ -112,10 +117,6 @@ mod.format_results = function(res)
 end
 
 mod.describe = function(desc, func)
-  results.pass = results.pass or {}
-  results.fail = results.fail or {}
-  results.errs = results.errs or {}
-
   describe = mod.inner_describe
   local ok, msg, desc_stack = call_inner(desc, func)
   describe = mod.describe
@@ -170,7 +171,17 @@ local run_each = function(tbl)
   end
 end
 
+local function matches(desc)
+  if not filter then
+    return true
+  end
+  return (table.concat(current_description, " ") .. " " .. desc):find(filter, 1, true) ~= nil
+end
+
 mod.it = function(desc, func)
+  if not matches(desc) then
+    return
+  end
   run_each(current_before_each)
   local ok, msg, desc_stack = call_inner(desc, func)
   run_each(current_after_each)
@@ -198,9 +209,13 @@ mod.it = function(desc, func)
   table.insert(to_insert, test_result)
 end
 
-mod.pending = function(desc, func)
+mod.pending = function(desc)
+  if not matches(desc) then
+    return
+  end
   local curr_stack = vim.deepcopy(current_description)
   table.insert(curr_stack, desc)
+  table.insert(results.pending, { descriptions = curr_stack })
   print(PENDING, "||", table.concat(curr_stack, " "))
 end
 
@@ -215,56 +230,50 @@ clear = mod.clear
 ---@type Luassert
 assert = require "luassert"
 
-mod.run = function(file)
-  file = file:gsub("\\", "/")
+mod.run = function(file, opts)
+  opts = opts or {}
+  filter = opts.filter
+  results = { pass = {}, fail = {}, errs = {}, pending = {} }
 
   print("\n" .. HEADER)
   print("Testing: ", file)
 
-  local loaded, msg = loadfile(file)
+  local function finish(code)
+    if opts.report then
+      vim.fn.writefile({ vim.json.encode(results) }, opts.report)
+    end
+    if is_headless then
+      return vim.cmd(code .. "cq")
+    end
+  end
 
+  local loaded, msg = loadfile(file)
   if not loaded then
     print(HEADER)
     print "FAILED TO LOAD FILE"
     print(color_string("red", msg))
     print(HEADER)
-    if is_headless then
-      return vim.cmd "2cq"
-    else
-      return
-    end
+    results.errs[1] = { descriptions = { "Load spec" }, msg = msg }
+    return finish(2)
   end
 
   coroutine.wrap(function()
-    loaded()
-
-    -- If nothing runs (empty file without top level describe)
-    if not results.pass then
-      if is_headless then
-        return vim.cmd "0cq"
-      else
-        return
-      end
+    local ok, err = xpcall(loaded, function(problem)
+      return debug.traceback(tostring(problem), 2)
+    end)
+    if not ok then
+      table.insert(results.errs, { descriptions = { "Run spec" }, msg = err })
     end
 
     mod.format_results(results)
-
     if #results.errs ~= 0 then
-      print("We had an unexpected error: ", vim.inspect(results.errs), vim.inspect(results))
-      if is_headless then
-        return vim.cmd "2cq"
-      end
+      print("We had an unexpected error: ", vim.inspect(results.errs))
+      return finish(2)
     elseif #results.fail > 0 then
       print "Tests Failed. Exit: 1"
-
-      if is_headless then
-        return vim.cmd "1cq"
-      end
-    else
-      if is_headless then
-        return vim.cmd "0cq"
-      end
+      return finish(1)
     end
+    return finish(0)
   end)()
 end
 

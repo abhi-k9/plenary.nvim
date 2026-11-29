@@ -45,7 +45,7 @@ local make_gitignore = function(basepath)
   end
   return function(bp, entry)
     for _, v in ipairs(bp) do
-      if entry:find(v, 1, true) then
+      if patterns[v] and entry:find(v, 1, true) then
         local negated = false
         for _, w in ipairs(patterns[v].ignored) do
           if not negated and entry:match(w) then
@@ -100,6 +100,15 @@ local gen_search_pat = function(pattern)
   end
 end
 
+local function emit(opts, data, entry, typ)
+  if data then
+    table.insert(data, entry)
+  end
+  if opts.on_insert then
+    opts.on_insert(entry, typ)
+  end
+end
+
 local process_item = function(opts, name, typ, current_dir, next_dir, bp, data, giti, msp)
   if opts.hidden or name:sub(1, 1) ~= "." then
     if typ == "directory" then
@@ -112,10 +121,7 @@ local process_item = function(opts, name, typ, current_dir, next_dir, bp, data, 
       if opts.add_dirs or opts.only_dirs then
         if not giti or giti(bp, entry .. "/") then
           if not msp or msp(entry) then
-            table.insert(data, entry)
-            if opts.on_insert then
-              opts.on_insert(entry, typ)
-            end
+            emit(opts, data, entry, typ)
           end
         end
       end
@@ -123,10 +129,7 @@ local process_item = function(opts, name, typ, current_dir, next_dir, bp, data, 
       local entry = current_dir .. os_sep .. name
       if not giti or giti(bp, entry) then
         if not msp or msp(entry) then
-          table.insert(data, entry)
-          if opts.on_insert then
-            opts.on_insert(entry, typ)
-          end
+          emit(opts, data, entry, typ)
         end
       end
     end
@@ -186,68 +189,78 @@ m.scan_dir = function(path, opts)
   return data
 end
 
---- m.scan_dir_async
--- Search directory recursive and asyncronous
--- @param path: string or table
---   string has to be a valid path
---   table has to be a array of valid paths
--- @param opts: table to change behavior
---   opts.hidden (bool):              if true hidden files will be added
---   opts.add_dirs (bool):            if true dirs will also be added to the results
---   opts.only_dirs (bool):           if true only dirs will be added to the results
---   opts.respect_gitignore (bool):   if true will only add files that are not ignored by git
---   opts.depth (int):                depth on how deep the search should go
---   opts.search_pattern (regex):     regex for which files will be added, string, table of strings, or fn(e) -> bool
---   opts.on_insert function(entry):  will be called for each element
---   opts.on_exit function(results):  will be called at the end
---   opts.silent (bool):              if true will not echo messages that are not accessible
+--- Scan directories asynchronously with the same filters as scan_dir.
+--- on_insert(path, type) receives each match. With collect=false, matches are streamed only.
+--- on_error(err, path) receives scan errors while traversal continues.
+--- on_exit(results, cancelled) runs once, including after cancellation or an empty scan.
+--- Returns a handle whose cancel() method stops delivery and further traversal.
 m.scan_dir_async = function(path, opts)
   opts = opts or {}
 
   local data = {}
+  local collected = opts.collect ~= false and data or nil
   local base_paths = compat.flatten { path }
   local next_dir = compat.flatten { path }
-  local current_dir = table.remove(next_dir, 1)
-
-  -- TODO(conni2461): get gitignore is not async
   local gitignore = opts.respect_gitignore and make_gitignore(base_paths) or nil
   local match_search_pat = opts.search_pattern and gen_search_pat(opts.search_pattern) or nil
+  local cancelled, finished = false, false
 
-  -- TODO(conni2461): is not async. Shouldn't be that big of a problem but still
-  -- Maybe obers async pr can take me out of callback hell
-  for i = #base_paths, 1, -1 do
-    if uv.fs_access(base_paths[i], "X") == false then
-      if not F.if_nil(opts.silent, false, opts.silent) then
-        print(string.format("%s is not accessible by the current user!", base_paths[i]))
-      end
-      table.remove(base_paths, i)
+  local function finish()
+    if finished then
+      return
+    end
+    finished = true
+    if opts.on_exit then
+      opts.on_exit(data, cancelled)
     end
   end
-  if #base_paths == 0 then
-    return {}
-  end
 
-  local read_dir
-  read_dir = function(err, fd)
-    if not err then
-      while true do
-        local name, typ = uv.fs_scandir_next(fd)
-        if name == nil then
-          break
-        end
-        process_item(opts, name, typ, current_dir, next_dir, base_paths, data, gitignore, match_search_pat)
+  local function scan_next()
+    local current_dir = table.remove(next_dir, 1)
+    if cancelled or not current_dir then
+      finish()
+      return
+    end
+
+    uv.fs_scandir(current_dir, function(err, fd)
+      if cancelled then
+        finish()
+        return
       end
-      if #next_dir == 0 then
-        if opts.on_exit then
-          opts.on_exit(data)
+      if err then
+        if opts.on_error then
+          opts.on_error(err, current_dir)
+        elseif not opts.silent then
+          print(string.format("%s: %s", current_dir, err))
         end
       else
-        current_dir = table.remove(next_dir, 1)
-        uv.fs_scandir(current_dir, read_dir)
+        while not cancelled do
+          local name, typ = uv.fs_scandir_next(fd)
+          if not name then
+            break
+          end
+          process_item(opts, name, typ, current_dir, next_dir, base_paths, collected, gitignore, match_search_pat)
+        end
       end
-    end
+      scan_next()
+    end)
   end
-  uv.fs_scandir(current_dir, read_dir)
+
+  if #next_dir == 0 then
+    vim.schedule(finish)
+  else
+    scan_next()
+  end
+
+  return {
+    cancel = function()
+      if cancelled or finished then
+        return false
+      end
+      cancelled = true
+      return true
+    end,
+  }
 end
 
 local gen_permissions = (function()

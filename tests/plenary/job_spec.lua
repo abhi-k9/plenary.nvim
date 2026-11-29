@@ -862,3 +862,24 @@ describe("Job", function()
     end)
   end)
 end)
+
+describe("Job cancellation", function()
+  it("signals a running process and calls on_exit once", function()
+    local exits = 0
+    local job = Job:new {
+      command = vim.v.progpath,
+      args = { "--headless", "-u", "NONE", "-i", "NONE", "-c", "sleep 10" },
+      on_exit = function()
+        exits = exits + 1
+      end,
+    }
+    assert.is_false(job:cancel())
+    job:start()
+    assert.is_true(job:cancel())
+    assert.is_false(job:cancel())
+    job:wait(2500)
+    assert.are.equal(1, exits)
+    assert.is_false(job:cancel())
+    assert.is_true(job.code ~= 0 or job.signal ~= 0)
+  end)
+end)

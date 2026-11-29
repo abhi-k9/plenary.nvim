@@ -2,9 +2,13 @@ local scan = require "plenary.scandir"
 local mock = require "luassert.mock"
 local stub = require "luassert.stub"
 local eq = assert.are.same
+local windows = vim.fn.has "win32" == 1
 
 local contains = function(tbl, str)
   for _, v in ipairs(tbl) do
+    if windows then
+      v = v:gsub("\\", "/")
+    end
     if v == str then
       return true
     end
@@ -115,9 +119,9 @@ describe("scandir", function()
     end)
 
     it("with respect_gitignore", function()
-      vim.cmd ":silent !touch lua/test.so"
+      vim.fn.writefile({}, "lua/test.so")
       local dirs = scan.scan_dir(".", { respect_gitignore = true })
-      vim.cmd ":silent !rm lua/test.so"
+      vim.fn.delete "lua/test.so"
       eq("table", type(dirs))
       eq(true, contains(dirs, "./README.md"))
       eq(true, contains(dirs, "./LICENSE"))
@@ -150,6 +154,75 @@ describe("scandir", function()
       eq(true, contains(dirs, "./data/plenary/filetypes/base.lua"))
       eq(true, contains(dirs, "./data/plenary/filetypes/builtin.lua"))
       eq(false, contains(dirs, "./README.md"))
+    end)
+  end)
+
+  describe("async scans", function()
+    local root
+    before_each(function()
+      root = vim.fn.tempname()
+      vim.fn.mkdir(root, "p")
+      vim.fn.writefile({}, root .. "/a.txt")
+      vim.fn.writefile({}, root .. "/b.txt")
+    end)
+    after_each(function()
+      vim.fn.delete(root, "rf")
+    end)
+
+    it("continues after a missing root and completes once", function()
+      local errors, completions, results = {}, 0
+      scan.scan_dir_async({ root .. "/missing", root }, {
+        on_error = function(_, path)
+          table.insert(errors, path)
+        end,
+        on_exit = function(files, cancelled)
+          assert.is_false(cancelled)
+          completions = completions + 1
+          results = files
+        end,
+      })
+      assert(vim.wait(1000, function()
+        return completions > 0
+      end))
+      eq({ root .. "/missing" }, errors)
+      eq(2, #results)
+      eq(1, completions)
+    end)
+
+    it("streams matches and stops delivery when cancelled", function()
+      local handle, results, cancelled
+      local seen = 0
+      handle = scan.scan_dir_async(root, {
+        collect = false,
+        on_insert = function()
+          seen = seen + 1
+          assert.is_true(handle:cancel())
+          assert.is_false(handle:cancel())
+        end,
+        on_exit = function(files, stopped)
+          results, cancelled = files, stopped
+        end,
+      })
+      assert(vim.wait(1000, function()
+        return results ~= nil
+      end))
+      eq({}, results)
+      eq(1, seen)
+      assert.is_true(cancelled)
+      assert.is_false(handle:cancel())
+    end)
+
+    it("completes an empty scan", function()
+      local results
+      scan.scan_dir_async({}, {
+        on_exit = function(files)
+          results = files
+        end,
+      })
+      assert(vim.wait(1000, function()
+        return results ~= nil
+      end))
+      eq({}, results)
     end)
   end)
 
