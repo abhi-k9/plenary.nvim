@@ -1,11 +1,8 @@
 *plenary-test*
 
 
-Supports (simple) busted-style testing. It implements a mock-ed busted
-interface, that will allow you to run simple busted style tests in separate
-neovim instances.
-
-
+Run Busted-style Lua specs from Neovim or from the command line. Each spec
+file gets its own Neovim process. Tests within a file share that process.
 
 USAGE                                                     *plenary-test-usage*
 ==============================================================================
@@ -18,15 +15,17 @@ To run the current spec file in a floating window, you can use the keymap
 In this case, the test is run with a minimal configuration, that includes in
 its runtimepath only plenary.nvim and the current working directory.
 
-To run a whole directory from the command line, you could do something like:
->
-  nvim --headless -c "PlenaryBustedDirectory tests/plenary/ { <options> }"
+With Plenary installed, run a directory from the project root: >
+  nvim --headless -c "PlenaryBustedDirectory tests"
+<
+The harness searches the directory recursively for `*_spec.lua` files and
+runs each file in a separate Neovim process. To run the current spec or just
+the tests whose full names contain a string: >
+  :PlenaryBustedFile %
+  :PlenaryBustedFile % { filter = "starts at zero" }
+<
 
-Where the first argument is the directory you'd like to test. It will search
-for files with the pattern `*_spec.lua` and execute them in separate neovim
-instances.
-
-The second argument is a Lua option table with the following fields:
+Both commands accept an optional Lua table as their second argument:
 
   `nvim_cmd`      specify the command to launch this neovim instance (defaults
                 to `vim.v.progpath`).
@@ -67,16 +66,8 @@ So far, the only supported busted items are:
 - `clear`
 - `assert.*` etc. (from luassert, which is bundled)
 
-We used to support `luaunit` and original `busted` but it turns out it was way
-too hard and not worthwhile for the difficulty of getting them setup,
-particularly on other platforms or in CI. Now, we have a dep free (or at
-least, no other installation steps necessary) `busted` implementation that can
-be used more easily.
-
-Please take a look at the new APIs and make any issues for things that aren't
-clear.
-
-
+For runnable examples of hooks, stubs, and asynchronous tests, see
+TESTS_README.md in the Plenary repository.
 
 COMMANDS                                               *plenary-test-commands*
 ==============================================================================

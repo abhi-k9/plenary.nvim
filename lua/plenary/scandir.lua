@@ -136,21 +136,14 @@ local process_item = function(opts, name, typ, current_dir, next_dir, bp, data, 
   end
 end
 
---- m.scan_dir
--- Search directory recursive and syncronous
--- @param path: string or table
---   string has to be a valid path
---   table has to be a array of valid paths
--- @param opts: table to change behavior
---   opts.hidden (bool):              if true hidden files will be added
---   opts.add_dirs (bool):            if true dirs will also be added to the results
---   opts.only_dirs (bool):           if true only dirs will be added to the results
---   opts.respect_gitignore (bool):   if true will only add files that are not ignored by the git
---   opts.depth (int):                depth on how deep the search should go
---   opts.search_pattern (regex):     regex for which files will be added, string, table of strings, or fn(e) -> bool
---   opts.on_insert(entry):           Will be called for each element
---   opts.silent (bool):              if true will not echo messages that are not accessible
--- @return array with files
+--- Recursively scan one root or an array of roots and return matching paths.
+--- Hidden entries are skipped unless hidden=true. Set add_dirs to include
+--- directories or only_dirs to return directories alone. Depth 1 visits the
+--- immediate children of each root. Set silent to suppress access messages.
+--- respect_gitignore reads patterns from the .gitignore in each search root.
+--- search_pattern accepts a Lua pattern, an array of patterns (any match),
+--- or a predicate called with the entry path. on_insert(path, type) runs for
+--- each match as it is added to the result.
 m.scan_dir = function(path, opts)
   opts = opts or {}
 

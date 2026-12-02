@@ -37,11 +37,12 @@ end
 
 local start_shutdown_check = function(child, options, code, signal)
   uv.check_start(child._shutdown_check, function()
+    -- Process exit can arrive before the last output. Let the readers drain
+    -- their pipes before on_exit inspects the recorded lines.
     if not child:_pipes_are_closed(options) then
       return
     end
 
-    -- Wait until all the pipes are closing.
     uv.check_stop(child._shutdown_check)
     close_safely(child, "_shutdown_check")
     child._shutdown_check = nil
@@ -55,6 +56,7 @@ end
 
 local shutdown_factory = function(child, options)
   return function(code, signal)
+    -- A Job can be restarted. An exit from an earlier run belongs to its own handles.
     if child.is_shutdown or child._shutdown_check ~= options.shutdown_check then
       return
     end
@@ -253,6 +255,7 @@ function Job:_shutdown(code, signal)
     pcall(self._stderr_reader, nil, nil, true)
   end
 
+  -- Run all exit callbacks and close the handles before rethrowing the first error.
   local callback_failed, callback_error
   local function notify(callback)
     local ok, err = pcall(callback, self, code, signal)
@@ -483,6 +486,11 @@ function Job:start()
   self:_execute()
 end
 
+--- Start the job and wait for completion. A timeout raises an error.
+---@param timeout? number Maximum wait in milliseconds (default 5000).
+---@param wait_interval? number Poll interval in milliseconds (default 10).
+---@return string[]? stdout Recorded lines when recording is enabled.
+---@return number code Process exit code.
 function Job:sync(timeout, wait_interval)
   self:start()
   self:wait(timeout, wait_interval)

@@ -10,7 +10,9 @@ local function is_callable(fn)
   return type(fn) == "function" or (type(fn) == "table" and type(getmetatable(fn)["__call"]) == "function")
 end
 
----because we can't store varargs
+-- A completed coroutine returns its values after the resume status. A suspended
+-- one yields the callback-style function, its arity, and the arguments so far.
+-- Insert step in the callback slot so its arguments become the next resume values.
 local function callback_or_next(step, thread, callback, ...)
   local stat = f.first(...)
 
@@ -71,7 +73,7 @@ end
 
 ---Creates an async function with a callback style function.
 ---@param func function: A callback style function to be converted. The last argument must be the callback.
----@param argc number: The number of arguments of func. Must be included.
+---@param argc number: Position of the callback in func, counting from 1.
 ---@return function: Returns an async function
 M.wrap = function(func, argc)
   if not is_callable(func) then
