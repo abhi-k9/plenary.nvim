@@ -1,10 +1,11 @@
---- I like context managers for Python
---- I want them in Lua.
+--- Run a callback with a resource and release it before propagating callback errors.
+--- A coroutine manager yields the resource once and resumes for cleanup.
+--- An object manager supplies enter() and exit() methods.
 
 local context_manager = {}
 
 function context_manager.with(obj, callable)
-  -- Wrap functions for people since we're nice
+  -- A generator function follows the same acquire/yield/release protocol as a thread.
   if type(obj) == "function" then
     obj = coroutine.create(obj)
   end

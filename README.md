@@ -27,74 +27,51 @@ With [vim-plug](https://github.com/junegunn/vim-plug)
 Plug 'abhi-k9/plenary.nvim'
 ```
 
+Once Plenary is on Neovim's runtime path, load the module you need with
+`require`. There is no setup call. Try this from Neovim to print the absolute
+path of the current directory:
+
+```vim
+:lua print(require("plenary.path"):new("."):absolute())
+```
+
 ## Modules
 
 - [plenary.async](#plenaryasync)
 - [plenary.async_lib](#plenaryasync_lib)
 - [plenary.job](#plenaryjob)
+- [plenary.curl](#plenarycurl)
 - [plenary.path](#plenarypath)
 - [plenary.scandir](#plenaryscandir)
 - [plenary.context_manager](#plenarycontext_manager)
 - [plenary.test_harness](#plenarytest_harness)
 - [plenary.filetype](#plenaryfiletype)
 - [plenary.strings](#plenarystrings)
+- [plenary.profile](#plenaryprofile)
+- [plenary.popup](#plenarypopup)
+- [plenary.window](#plenarywindow)
+- [plenary.collections](#plenarycollections)
 
 ### plenary.async
 
-A Lua module for asynchronous programming using coroutines. This library is built on native lua coroutines and `libuv`. Coroutines make it easy to avoid callback hell and allow for easy cooperative concurrency and cancellation. Apart from allowing users to perform asynchronous io easily, this library also functions as an abstraction for coroutines.
-
-#### Getting started
-
-You can do
-```lua
-local async = require "plenary.async"
-```
-All other modules are automatically required and can be accessed by indexing `async`.
-You needn't worry about performance as this will require all the submodules lazily.
-
-#### A quick example
-
-Libuv luv provides this example of reading a file.
+Use `async.run` to start a coroutine from ordinary Lua. Inside it, a wrapped
+libuv call yields until its callback fires, then returns the callback
+arguments in order. For example, this reads the size of the current directory's
+README. After a libuv callback, `async.util.scheduler()` resumes the coroutine
+on Neovim's main loop so it can call editor APIs.
 
 ```lua
-local uv = vim.loop
+local async = require("plenary.async")
 
-local read_file = function(path, callback)
-  uv.fs_open(path, "r", 438, function(err, fd)
-    assert(not err, err)
-    uv.fs_fstat(fd, function(err, stat)
-      assert(not err, err)
-      uv.fs_read(fd, stat.size, 0, function(err, data)
-        assert(not err, err)
-        uv.fs_close(fd, function(err)
-          assert(not err, err)
-          callback(data)
-        end)
-      end)
-    end)
-  end)
-end
-```
-
-We can write it using the library like this:
-```lua
-local a = require "plenary.async"
-
-local read_file = function(path)
-  local err, fd = a.uv.fs_open(path, "r", 438)
-  assert(not err, err)
-
-  local err, stat = a.uv.fs_fstat(fd)
-  assert(not err, err)
-
-  local err, data = a.uv.fs_read(fd, stat.size, 0)
-  assert(not err, err)
-
-  local err = a.uv.fs_close(fd)
-  assert(not err, err)
-
-  return data
-end
+async.run(function()
+  local err, stat = async.uv.fs_stat("README.md")
+  async.util.scheduler()
+  if err then
+    vim.notify(err, vim.log.levels.ERROR)
+    return
+  end
+  vim.notify(("README.md is %d bytes"):format(stat.size))
+end)
 ```
 
 #### Plugins using this
@@ -110,79 +87,97 @@ Please use `plenary.async` instead. This was version 1 and is just here for comp
 
 ### plenary.async.control.channel.oneshot
 
-Creates a oneshot channel. It can only send data one time.
-
-The sender is not async while the receiver is.
-
-Example:
+Use a oneshot channel to pass one result from a callback to a coroutine.
+The receiver can start waiting before the sender has a value.
 
 ```lua
-local a = require'plenary.async'
-local tx, rx = a.control.channel.oneshot()
+local async = require("plenary.async")
+local send, receive = async.control.channel.oneshot()
 
-a.run(function()
-    local ret = long_running_fn()
-    tx(ret)
+async.run(function()
+  print(receive())
 end)
-
-local ret = rx()
+vim.defer_fn(function() send("ready") end, 10)
 ```
 
 ### plenary.async.control.channel.mpsc
 
-Creates a multiple producer single consumer channel.
-
-Example:
+Multiple producers can send to the same channel. A single consumer calls
+`recv()` inside a coroutine to read messages in send order. An empty channel
+waits for the next send, so the consumer needs to know when to stop.
 
 ```lua
-local a = require'plenary.async'
-local sender, receiver = a.control.channel.mpsc()
+local async = require("plenary.async")
+local sender, receiver = async.control.channel.mpsc()
 
-a.run(function()
-  sender.send(10)
-  sender.send(20)
+async.run(function()
+  for _ = 1, 2 do
+    print(receiver.recv())
+  end
 end)
-
-a.run(function()
-  sender.send(30)
-  sender.send(40)
-end)
-
-for _ = 1, 4 do
-  local value = receiver.recv()
-  print('received:', value)
-end
+sender.send("first")
+sender.send("second")
 ```
 
 ### plenary.job
 
-A Lua module to interact with system processes. Pass in your `command`, the desired `args`, `env` and `cwd`.
-Define optional callbacks for `on_stdout`, `on_stderr` and `on_exit` and `start` your Job.
-
-Note: Each job has an empty environment.
+Pass the executable as `command` and each argument as a separate entry in
+`args`. The child inherits Neovim's environment when you omit `env`. Supplying
+`env` replaces the child environment. To override one variable while keeping
+the others, get a copy with `vim.fn.environ()` and change that table.
 
 ```lua
-local Job = require'plenary.job'
-
-Job:new({
-  command = 'rg',
-  args = { '--files' },
-  cwd = '/usr/bin',
-  env = { ['a'] = 'b' },
-  on_exit = function(j, return_val)
-    print(return_val)
-    print(j:result())
-  end,
-}):sync() -- or start()
+local Job = require("plenary.job")
+local job = Job:new({ command = "git", args = { "status", "--short" } })
+local lines, code = job:sync()
+if code == 0 then
+  print(table.concat(lines, "\n"))
+else
+  print(table.concat(job:stderr_result(), "\n"))
+end
 ```
+
+`sync()` waits for completion and returns recorded stdout lines and the exit
+code. Use `job:start()` to keep the editor responsive. Set
+`on_stdout(err, line, job)` to consume lines as they arrive or
+`on_exit(job, code, signal)` to act on completion. Wrap callbacks that use
+main-loop-only editor APIs in `vim.schedule_wrap`.
 
 Call `job:cancel()` to send SIGTERM to a running process. Pass a signal name or
 number to use a different signal. It returns true when the signal is sent.
 The regular `on_exit(job, code, signal)` callback runs once the child exits.
 
+### plenary.curl
+
+Use `plenary.curl` to make HTTP requests with the `curl` executable. A
+synchronous request returns a table with the HTTP status, header lines and
+body. Check `status` to handle HTTP errors such as 404. A transfer failure,
+such as a connection timeout, raises a Lua error by default.
+
+```lua
+local curl = require("plenary.curl")
+local response = curl.get("https://example.com/", { timeout = 3000 })
+print(response.status, response.body)
+```
+
+Timeouts are in milliseconds. Supply `callback = function(response) ... end`
+to start the request asynchronously and receive the result later. In that
+mode the call returns a running Job. Use `on_error = function(err) ... end`
+to handle transfer failures and read the diagnostic from `err.message`.
+
 ### plenary.path
 
-A Lua module that implements a bunch of the things from `pathlib` from Python, so that paths are easy to work with.
+Use a `Path` to join components with the platform's path separator. Building
+a path does not create the file. For example, from the Plenary checkout:
+
+```lua
+local Path = require("plenary.path")
+local help_file = Path:new("doc"):joinpath("plenary-test.txt")
+if help_file:is_file() then
+  print(help_file:absolute())
+  print(help_file:read()) -- Synchronously read the entire file as a string.
+end
+```
 
 ### plenary.scandir
 
@@ -205,14 +200,16 @@ local handle = scan.scan_dir_async(".", {
 -- Call handle:cancel() when the scan is no longer needed.
 ```
 
-Scanner callbacks run in the libuv context. Use `vim.schedule_wrap` for
+Async scanner callbacks can run in the libuv context. Use `vim.schedule_wrap` for
 callbacks that need Neovim APIs restricted to the main loop.
 
 ### plenary.context_manager
 
-Implements `with` and `open` just like in Python. For example:
+Use `with` to close a file after the callback returns or raises an error.
+This example reads the first line from the Plenary checkout:
 
 ```lua
+local context_manager = require("plenary.context_manager")
 local with = context_manager.with
 local open = context_manager.open
 
@@ -226,78 +223,28 @@ assert(result == "# plenary.nvim")
 
 ### plenary.test_harness
 
-`:help plenary-test`
+Plenary runs Busted-style `*_spec.lua` files in separate Neovim processes.
+Run `:PlenaryBustedFile %` for the current spec, or
+`:PlenaryBustedDirectory tests` to discover specs recursively. To bind the
+current-file runner to a key:
 
-Supports (simple) busted-style testing. It implements a mock-ed busted interface, that will allow you to run simple
-busted style tests in separate neovim instances.
-
-To run the current spec file in a floating window, you can use the keymap `<Plug>PlenaryTestFile`. For example:
-
-```
+```vim
 nmap <leader>t <Plug>PlenaryTestFile
 ```
-In this case, the test is run with a minimal configuration, that includes in
-its runtimepath only plenary.nvim and the current working directory.
 
-To run a whole directory from the command line, you could do something like:
-
-```
-nvim --headless -c "PlenaryBustedDirectory tests/plenary/ {options}"
-```
-
-Where the first argument is the directory you'd like to test. It will search for files with
-the pattern `*_spec.lua` and execute them in separate neovim instances.
-
-Without second argument, `PlenaryBustedDirectory` is also run with a minimal
-configuration. Otherwise it is a Lua option table with the following fields:
-- `nvim_cmd`: specify the command to launch this neovim instance (defaults to `vim.v.progpath`)
-- `init`: specify an init.vim to use for this instance
-- `minimal_init`: as for `init`, but also run the neovim instance with `--noplugin`
-- `sequential`: whether to run tests sequentially (default is to run in parallel)
-- `keep_going`: if `sequential`, whether to continue on test failure (default true)
-- `timeout`: maximum wait per spec in sequential mode or for the batch in parallel mode, in milliseconds (default 50,000)
-- `filter`: case-sensitive literal substring of the full test name
-- `junit`: path to write an XML report
-- `allow_empty`: allow a valid directory with no specs or a filter with no matches (default false)
-
-Both commands accept the option table. For example, run one test by name with
-`:PlenaryBustedFile tests/example_spec.lua { filter = "handles an empty file" }`.
-Headless runs exit with status 0 on success and 1 on failure.
-
-
-NOTE:
-
-So far, the only supported busted items are:
-
-- `describe`
-- `it`
-- `pending`
-- `before_each`
-- `after_each`
-- `clear`
-- `assert.*` etc. (from luassert, which is bundled)
-
-OTHER NOTE:
-
-We used to support `luaunit` and original `busted` but it turns out it was way too hard and not worthwhile
-for the difficulty of getting them setup, particularly on other platforms or in CI. Now, we have a dep free
-(or at least, no other installation steps necessary) `busted` implementation that can be used more easily.
-
-Please take a look at the new APIs and make any issues for things that aren't clear. I am happy to fix them
-and make it work well :)
-
-OTHER OTHER NOTE:
-Take a look at some test examples [here](TESTS_README.md).
-
-#### Colors
-
-You no longer need nvim-terminal to get this to work. We use `nvim_open_term` now.
+In the Plenary checkout, run `make test` for the full suite. For a first spec,
+examples of stubs and asynchronous tests, and headless commands, see the
+[testing guide](TESTS_README.md). The command options, including name filters,
+timeouts and JUnit output, are documented in `:help plenary-test-usage`.
 
 ### plenary.filetype
 
-Will detect the filetype based on `extension`/`special filename`/`shebang` or `modeline`
+Detection checks the filename first, then its extension. For an existing file
+with an unknown extension, it also checks the shebang. A modeline can supply
+the type for an unknown or plain-text file. Pass `{ fs_access = false }` to
+classify a path using only its name and extension.
 
-- `require'plenary.filetype'.detect(filepath, opts)` is a function that does all of above and exits as soon as a filetype is found
+- `require'plenary.filetype'.detect(filepath, opts)` applies these rules
 - `require'plenary.filetype'.detect_from_extension(filepath)`
 - `require'plenary.filetype'.detect_from_name(filepath)`
 - `require'plenary.filetype'.detect_from_modeline(filepath)`

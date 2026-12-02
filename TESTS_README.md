@@ -1,153 +1,127 @@
-# Testing Guide
+# Testing with Plenary
 
-Some testing examples using Plenary.nvim
+Plenary provides Busted-style assertions and runs each spec file in its own
+Neovim process. Examples in this guide assume the current directory is the
+root of your plugin and Plenary is installed.
 
-# A simple test
+## Write and run a spec
 
-This tests demonstrates a **describe** block that contains two tests defined with **it** blocks, the describe block also contains a **before_each** call that gets called before each test.
+Save the following as `tests/counter_spec.lua`. The harness discovers files
+ending in `_spec.lua`. Each `it` defines one test, and `before_each` sets up
+fresh state for each test in the block.
 
 ```lua
-describe("some basics", function()
-
-  local bello = function(boo)
-    return "bello " .. boo
-  end
-
-  local bounter
+describe("counter", function()
+  local counter
 
   before_each(function()
-    bounter = 0
+    counter = { value = 0 }
   end)
 
-  it("some test", function()
-  bounter = 100
-    assert.equals("bello Brian", bello("Brian"))
+  it("increments the value", function()
+    counter.value = counter.value + 1
+    assert.equals(1, counter.value)
   end)
 
-  it("some other test", function()
-    assert.equals(0, bounter)
+  it("starts at zero", function()
+    assert.equals(0, counter.value)
   end)
 end)
 ```
 
-The test **some test** checks that a functions output is as expected based on the input. The second test **some other test** checks that the variable **bounter** is reset for each test (as defined in the before_each block).
+In Neovim, open the spec and run `:PlenaryBustedFile %`. From your plugin
+root, run the directory headlessly or select one test by its full name:
 
-# Running tests
-
-Run the test using `:PlenaryBustedFile <file>`. 
-
-```vimscript
-" Run the test in the current buffer
-:PlenaryBustedFile %
-" Run all tests in the directory "tests/plenary/"
-:PlenaryBustedDirectory tests/plenary/
-```
-
-Or you can run tests in headless mode to see output in terminal:
-
-```bash
-# run all tests in terminal
-cd plenary.nvim
+```sh
 nvim --headless -c 'PlenaryBustedDirectory tests'
+nvim --headless -c 'PlenaryBustedFile tests/counter_spec.lua { filter = "counter starts at zero" }'
 ```
 
-# mocking with luassert
+The filter is a case-sensitive literal substring and includes the enclosing
+`describe` names. A headless run exits with status 0 on success and 1 on
+failure. See `:help plenary-test-usage` for child-process configuration,
+parallel and sequential execution, timeouts, and JUnit reports.
 
-Plenary.nvim comes bundled with [luassert](https://github.com/Olivine-Labs/luassert) a library that's built to extend the built-int assertions... but it also comes with stubs, mocks and spies!
+To test **Plenary itself**, run `make test` from its checkout. This loads the
+repository's minimal configuration. For requirements, see [FORK.md](FORK.md).
 
-Sometimes it's useful to test functions that have nvim api function calls within them, take for example the following example of a simple module that creates a new buffer and opens in it in a split.
+## Test editor interactions
 
+Suppose `lua/example/module.lua` creates a scratch buffer and displays it in
+a split:
 
-**module.lua**
 ```lua
 local M = {}
 
-function M.realistic_func()
+function M.open_scratch()
   local buf = vim.api.nvim_create_buf(false, true)
   vim.api.nvim_command("sbuffer " .. buf)
+  return buf
 end
 
 return M
 ```
 
-The following is an example of completely mocking a module, and another of just stubbing a single function within a module. In this case the module is `vim.api`, with an aim of giving an example of a unit test (fully mocked) and an integration test... details in the comments.
+These specs can live in `tests/module_spec.lua`. The first uses a real split
+and checks which buffer it displays. The second uses a luassert stub to
+capture the command while leaving the editor layout alone. Each test cleans
+up its resources in `after_each`, including when an assertion fails.
 
-**module.lua**
 ```lua
--- import the luassert.mock module
-local mock = require('luassert.mock')
-local stub = require('luassert.stub')
+local example = require("example.module")
+local stub = require("luassert.stub")
 
-describe("example", function()
-  -- instance of module to be tested
-  local testModule = require('example.module')
-  -- mocked instance of api to interact with
+describe("open_scratch", function()
+  local buf, original_win, command
 
-  describe("realistic_func", function()
-    it("Should make expected calls to api, fully mocked", function()
-      -- mock the vim.api
-      local api = mock(vim.api, true)
+  before_each(function()
+    original_win = vim.api.nvim_get_current_win()
+  end)
 
-      -- set expectation when mocked api call made
-      api.nvim_create_buf.returns(5)
+  after_each(function()
+    if command then
+      command:revert()
+      command = nil
+    end
+    local win = vim.api.nvim_get_current_win()
+    if win ~= original_win then
+      vim.api.nvim_win_close(win, true)
+    end
+    if buf and vim.api.nvim_buf_is_valid(buf) then
+      vim.api.nvim_buf_delete(buf, { force = true })
+    end
+    buf = nil
+  end)
 
-      testModule.realistic_func()
+  it("displays the scratch buffer in a new window", function()
+    buf = example.open_scratch()
+    assert.are_not.equal(original_win, vim.api.nvim_get_current_win())
+    assert.equals(buf, vim.api.nvim_get_current_buf())
+  end)
 
-      -- assert api was called with expcted values
-      assert.stub(api.nvim_create_buf).was_called_with(false, true)
-      -- assert api was called with set expectation
-      assert.stub(api.nvim_command).was_called_with("sbuffer 5")
-
-      -- revert api back to it's former glory
-      mock.revert(api)
-    end)
-
-    it("Should mock single api call", function()
-      -- capture some number of windows and buffers before
-      -- running our function
-      local buf_count = #vim.api.nvim_list_bufs()
-      local win_count = #vim.api.nvim_list_wins()
-      -- stub a single function in the api
-      stub(vim.api, "nvim_command")
-
-      testModule.realistic_func()
-
-      -- capture some details after running out function
-      local after_buf_count = #vim.api.nvim_list_bufs()
-      local after_win_count = #vim.api.nvim_list_wins()
-
-      -- why 3 not two? NO IDEA! The point is we mocked
-      -- nvim_commad and there is only a single window
-      assert.equals(3, buf_count)
-      assert.equals(4, after_buf_count)
-
-      -- WOOPIE!
-      assert.equals(1, win_count)
-      assert.equals(1, after_win_count)
-    end)
+  it("requests a split for the new buffer", function()
+    command = stub(vim.api, "nvim_command")
+    buf = example.open_scratch()
+    assert.stub(command).was_called_with("sbuffer " .. buf)
+    assert.equals(original_win, vim.api.nvim_get_current_win())
   end)
 end)
 ```
 
-To test this in your `~/.config/nvim` configuration, try the suggested file structure:
+## Wait for a callback
 
-```
-lua/example/module.lua
-lua/spec/example/module_spec.lua
-```
-
-# Asynchronous testing
-
-Tests run in a coroutine, which can be yielded and resumed. This can be used to
-test code that uses asynchronous Neovim functionalities. For example, this can
-be done inside a test:
+A spec runs in a coroutine. When testing an API that calls back later, save
+the running coroutine before starting the operation. Yield until the callback
+resumes it, then assert on the result inside the test.
 
 ```lua
-local co = coroutine.running()
-vim.defer_fn(function()
-  coroutine.resume(co)
-end, 1000)
---The test will reach here immediately.
-coroutine.yield()
---The test will only reach here after one second, when the deferred function runs.
+describe("deferred callback", function()
+  it("receives the callback value", function()
+    local thread = coroutine.running()
+    vim.defer_fn(function()
+      coroutine.resume(thread, "ready")
+    end, 10)
+    assert.equals("ready", coroutine.yield())
+  end)
+end)
 ```
