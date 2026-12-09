@@ -26,6 +26,15 @@ jobs:
             neovim: stable
     steps:
       - uses: actions/checkout@v4
+      - name: Make Windows test utilities available
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          # Neovim setup needs unzip, and Job specs launch Unix tools by name.
+          cygpath -w /usr/bin >> "$GITHUB_PATH"
+          if ! command -v unzip >/dev/null; then
+            choco install unzip --yes --no-progress
+          fi
       - uses: rhysd/action-setup-vim@v1
         with:
           version: ${{ matrix.neovim }}
@@ -36,10 +45,6 @@ jobs:
       - name: Run tests
         shell: bash
         run: |
-          # Job specs launch Unix commands by name. Prefer the Git Bash utilities on Windows.
-          if [[ "$RUNNER_OS" == "Windows" ]]; then
-            export PATH="/usr/bin:$PATH"
-          fi
           nvim --version
           nvim --headless --noplugin -u scripts/minimal.vim \
             -c "PlenaryBustedDirectory tests/plenary/ {minimal_init = 'tests/minimal_init.vim', sequential = true, junit = 'test-results.xml'}"
