@@ -52,7 +52,8 @@ end
 
 local add_leaf_function
 do
-  ---A table to store all leaf async functions
+  -- Map each leaf wrapper to the callback slot in its underlying function.
+  -- Weak keys let a wrapper be collected once its callers release it.
   _PlenaryLeafTable = setmetatable({}, {
     __mode = "k",
   })
@@ -87,6 +88,8 @@ M.wrap = function(func, argc)
   local function leaf(...)
     local nargs = select("#", ...)
 
+    -- An explicit final callback uses the original calling convention. Otherwise
+    -- the driver receives this tuple and resumes the caller with the callback values.
     if nargs == argc then
       return func(...)
     else
@@ -99,10 +102,10 @@ M.wrap = function(func, argc)
   return leaf
 end
 
----Use this to either run a future concurrently and then do something else
----or use it to run a future with a callback in a non async context
+--- Start an async function from ordinary Lua. It runs until its first yield
+--- or return. The optional callback receives its eventual return values.
 ---@param async_function function
----@param callback function
+---@param callback? function
 M.run = function(async_function, callback)
   if M.is_leaf_function(async_function) then
     async_function(callback)

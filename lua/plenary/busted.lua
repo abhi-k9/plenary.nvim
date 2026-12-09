@@ -49,6 +49,8 @@ local mod = {}
 
 local results = { pass = {}, fail = {}, errs = {}, pending = {} }
 local filter
+-- The description stack doubles as the full test name and the scope for hooks.
+-- Snapshot it for each result before leaving the current describe or it block.
 local current_description = {}
 local current_before_each = {}
 local current_after_each = {}
@@ -257,6 +259,8 @@ mod.run = function(file, opts)
     return finish(2)
   end
 
+  -- A spec can yield while waiting for an editor callback. Finish the report
+  -- and set the child exit code only after the whole spec returns.
   coroutine.wrap(function()
     local ok, err = xpcall(loaded, function(problem)
       return debug.traceback(tostring(problem), 2)

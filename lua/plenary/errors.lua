@@ -1,5 +1,6 @@
 local M = {}
 
+-- Capture the current stack before raising the error and attribute it to the caller.
 M.traceback_error = function(s, level)
   local traceback = debug.traceback()
   traceback = traceback .. "\n" .. s

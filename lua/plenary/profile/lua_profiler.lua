@@ -95,6 +95,8 @@ local function functionReport(information)
   return funcReport
 end
 
+-- Each call/return event contributes to the report keyed by source, function
+-- name and definition line. Times are measured with os.clock.
 local onDebugHook = function(hookType)
   local information = debug.getinfo(2, "nS")
   if hookType == "call" then

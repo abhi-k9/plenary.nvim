@@ -1,5 +1,7 @@
 local window = {}
 
+-- Closing a content window can trigger cleanup for its border as well. A
+-- second close from a nested autocommand may therefore see an invalid window ID.
 window.try_close = function(win_id, force)
   if force == nil then
     force = true

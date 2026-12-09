@@ -7,6 +7,7 @@ end
 describe("rotate", function()
   it("should return as many values, as the first argument", function()
     local args = {}
+    -- Cross the last generated arity (15) to exercise the packed fallback too.
     for _ = 0, 20 do
       local n = select("#", unpack(args))
       assert.is.equal(n, select("#", rotate(n, unpack(args))))

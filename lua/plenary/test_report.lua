@@ -1,5 +1,7 @@
 local M = {}
 
+-- Spec names and traces can contain XML markup or terminal controls. Escape
+-- markup and discard control bytes that XML 1.0 cannot represent.
 local function xml(value)
   return (
     value:gsub("[%z\1-\8\11\12\14-\31]", ""):gsub("[&<>\"']", {

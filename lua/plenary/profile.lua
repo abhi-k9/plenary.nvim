@@ -20,6 +20,7 @@ end
 ---stop profiling
 profile.stop = p.stop
 
+--- Return elapsed seconds for all iterations combined, measured with libuv's monotonic clock.
 function profile.benchmark(iterations, f, ...)
   local start_time = vim.loop.hrtime()
   for _ = 1, iterations do

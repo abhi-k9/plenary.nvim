@@ -4,6 +4,8 @@ local eq = assert.are.same
 local apcall = a.util.apcall
 
 describe("channel", function()
+  -- Exercise both orders. Receiving first parks a coroutine, while sending
+  -- first stores the values until the receiver runs.
   describe("oneshot", function()
     a.it("should work when rx is used first", function()
       local tx, rx = channel.oneshot()

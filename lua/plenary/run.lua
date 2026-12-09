@@ -2,6 +2,7 @@ local floatwin = require "plenary.window.float"
 
 local run = {}
 
+--- Open the command in a floating terminal and return its buffer and window IDs.
 run.with_displayed_output = function(title_text, cmd, opts)
   local views = floatwin.centered_with_top_win(title_text)
 

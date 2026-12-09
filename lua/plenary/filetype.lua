@@ -50,6 +50,7 @@ filetype.add_file = function(filename)
   end
 end
 
+-- Try compound extensions from longest to shortest (archive.tar.gz gives tar.gz, then gz).
 local filename_regex = "[^" .. os_sep .. "].*"
 filetype._get_extension_parts = function(filename)
   local current_match = filename:match(filename_regex)
@@ -82,6 +83,8 @@ filetype._parse_shebang = function(head)
   return ""
 end
 
+-- getcompletion needs the editor loop. A miss during a fast event leaves this
+-- lookup pending so a later main-loop call can populate the table.
 local done_adding = false
 local extend_tbl_with_ext_eq_ft_entries = function()
   if not done_adding then
@@ -189,6 +192,7 @@ filetype.detect = function(filepath, opts)
   return match
 end
 
+-- Load the Linguist-derived mappings first so the hand-maintained overrides win.
 filetype.add_file "base"
 filetype.add_file "builtin"
 

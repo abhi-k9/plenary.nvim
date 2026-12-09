@@ -2,6 +2,8 @@ local path = require("plenary.path").path
 
 local M = {}
 
+-- Probe the Neovim C helpers at load time because exported symbols vary by build.
+-- In a fast event the width fallback can only approximate screen cells using bytes.
 M.strdisplaywidth = (function()
   local fallback = function(str, col)
     str = tostring(str)
@@ -131,6 +133,8 @@ local truncate = function(str, len, dots, direction)
   if M.strdisplaywidth(str) <= len then
     return str
   end
+  -- Walk whole UTF-8 characters from the retained end. Byte offsets select the
+  -- substring, while display cells determine how much fits beside the ellipsis.
   local byte = direction > 0 and 1 or #str
   local current = 0
   local result = ""

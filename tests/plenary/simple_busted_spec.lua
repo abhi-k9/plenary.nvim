@@ -67,6 +67,8 @@ describe("before each", function()
   end)
 end)
 
+-- Hooks append markers in declaration order. Sibling describe blocks reveal
+-- whether the runner discarded the hooks from the previous scope.
 describe("before_each ordering", function()
   local order = ""
   before_each(function()

@@ -10,6 +10,9 @@ All the lua functions I don't want to write twice.
 >
 >     full; complete; entire; absolute; unqualified.
 
+To work on the fork, run a spec from a clean checkout and find the source and
+matching tests in the [contributor guide](CONTRIBUTING.md).
+
 ## Installation
 
 Use `abhi-k9/plenary.nvim` as the plugin repository, including in dependency

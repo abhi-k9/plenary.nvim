@@ -48,6 +48,7 @@ describe("async await util", function()
     end)
   end)
 
+  -- Return the delay from each racer so its result identifies which one finished first.
   local function sleep(msec)
     return function()
       a.util.sleep(msec)

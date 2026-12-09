@@ -29,6 +29,8 @@ describe("strings", function()
 
   describe("strcharpart", function()
     it("slices UTF-8 character ranges in a fast callback without FFI", function()
+      -- Force this copy of the module onto its Lua fallback. A libuv timer
+      -- exercises the fast-event restriction even on builds that export the C helper.
       local chunk = assert(loadfile "lua/plenary/strings.lua")
       setfenv(chunk, setmetatable({ jit = false }, { __index = _G }))
       local fallback = chunk()

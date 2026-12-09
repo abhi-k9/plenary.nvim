@@ -1,3 +1,4 @@
+-- The tag-release workflow fills these placeholders when publishing a versioned rock.
 local git_tag = '$git_tag'
 local modrev = '$modrev'
 local specrev = '-1'

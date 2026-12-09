@@ -8,6 +8,7 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v3
+      # The action fills rockspec.template with metadata for the pushed version tag.
       - name: LuaRocks Upload
         uses: nvim-neorocks/luarocks-tag-release@v1.0.2
         env:

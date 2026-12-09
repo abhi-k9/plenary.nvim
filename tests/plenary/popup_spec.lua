@@ -102,6 +102,8 @@ describe("plenary.popup", function()
   end)
 
   describe("borderchars", function()
+    -- Inspect the border's scratch buffer to verify the exact characters and
+    -- spacing drawn around the content window.
     local test_border = function(name, borderchars, expected)
       it(name, function()
         local _, config = popup.create("all the plus signs", {

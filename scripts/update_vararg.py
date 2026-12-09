@@ -1,4 +1,6 @@
 #!/usr/bin/env python3
+# Run from scripts/ with Jinja2 and lua-format available. The template and
+# output paths are relative to that directory.
 import os
 import subprocess
 

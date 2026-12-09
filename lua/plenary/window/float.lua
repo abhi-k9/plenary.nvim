@@ -1,6 +1,8 @@
 local Border = require "plenary.window.border"
 local tbl = require "plenary.tbl"
 
+-- Index the content and decoration windows by the main buffer. Its leave/delete
+-- autocommand can then close every window belonging to that float.
 _AssociatedBufs = {}
 
 local clear_buf_on_leave = function(bufnr)

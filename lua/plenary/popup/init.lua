@@ -65,6 +65,8 @@ local function add_position_config(win_opts, vim_options, default_opts)
   win_opts.width = utils.bounded(width, vim_options.minwidth, vim_options.maxwidth)
   win_opts.height = utils.bounded(height, vim_options.minheight, vim_options.maxheight)
 
+  -- Vim's numeric popup positions start at 1. Neovim's float coordinates
+  -- start at 0. Cursor-relative strings already express an offset.
   if vim_options.line and vim_options.line ~= 0 then
     if type(vim_options.line) == "string" then
       win_opts.row = cursor_relative_pos(vim_options.line, "row")
@@ -112,6 +114,8 @@ local function add_position_config(win_opts, vim_options, default_opts)
   -- ,     contents on the screen.  Set to TRUE to disable this.
 end
 
+--- Show a buffer number, a string, or a list of lines in a float. Text gets a
+--- scratch buffer. Return the content window ID and a table with its border object.
 function popup.create(what, vim_options)
   vim_options = vim.deepcopy(vim_options)
 
@@ -125,7 +129,7 @@ function popup.create(what, vim_options)
     vim.api.nvim_buf_set_option(bufnr, "bufhidden", "wipe")
     vim.api.nvim_buf_set_option(bufnr, "modifiable", true)
 
-    -- TODO: Handle list of lines
+    -- Treat a string as one line so it follows the same padding and sizing rules as a list.
     if type(what) == "string" then
       what = { what }
     else

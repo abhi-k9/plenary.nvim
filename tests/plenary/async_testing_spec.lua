@@ -56,7 +56,8 @@ describe("Async test", function()
       end,
       on_exit = function(_, exit_status)
         timing:log "exit"
-        --This is required so that the rest of the test will run in a proper context
+        -- Job exit can run in a fast event. Resume the spec on the editor loop
+        -- before it runs assertions or the harness's teardown.
         vim.schedule(function()
           coroutine.resume(co, exit_status)
         end)

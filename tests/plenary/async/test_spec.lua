@@ -1,5 +1,7 @@
 require("plenary.async").tests.add_to_env()
 
+-- Each group shares a counter across its cases so hook timing is visible
+-- in the next assertion.
 a.describe("a.before_each", function()
   local counter = 0
 

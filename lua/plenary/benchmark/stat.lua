@@ -43,7 +43,7 @@ stat.median = function(t)
   end
 end
 
---- Get the standard deviation of a table
+--- Sample standard deviation of the numeric entries. Requires at least two samples.
 ---@param t number[]
 stat.std_dev = function(t)
   local m, vm, result

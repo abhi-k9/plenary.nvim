@@ -1,10 +1,7 @@
 -- module will return the list of matchers, and registers matchers with the main assert engine
 
--- matchers take 1 parameters;
--- 1) state
--- 2) arguments list. The list has a member 'n' with the argument count to check for trailing nils
--- 3) level The level of the error position relative to the called function
--- returns; function (or callable object); a function that, given an argument, returns a boolean
+-- A matcher factory receives the chain state, a counted argument list and
+-- the error stack level. It returns a predicate that is applied to values later.
 
 local assert = require('luassert.assert')
 local astate = require('luassert.state')

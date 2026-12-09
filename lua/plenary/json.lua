@@ -49,6 +49,8 @@ function M.json_strip_comments(jsonString, options)
 
   local insideString = false
   local insideComment = false
+  -- offset starts the next uncommitted span of input. Delaying the copy lets a
+  -- later closing bracket discard a trailing comma across whitespace or comments.
   local offset = 1
   local result = ""
   local skip = false

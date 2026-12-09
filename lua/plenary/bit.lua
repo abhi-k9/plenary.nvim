@@ -1,4 +1,5 @@
--- Shortcircuit to returning bit if it already exists
+-- Use LuaJIT's native bit operations when available. The numeric implementation
+-- below supplies the same interface to callers such as plenary.path.
 if bit then return bit end
 
 --[[

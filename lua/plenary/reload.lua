@@ -1,5 +1,6 @@
 local reload = {}
 
+--- Clear matching require-cache entries. Modules execute again on their next require.
 reload.reload_module = function(module_name, starts_with_only)
   -- Default to starts with only
   if starts_with_only == nil then

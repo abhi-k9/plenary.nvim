@@ -230,6 +230,8 @@ describe("scandir", function()
     local Path = require "plenary.path"
     local mock_path, mock_gitignore
     before_each(function()
+      -- Supply .gitignore contents one line at a time through Path:iter(),
+      -- just as the scanner reads them from disk.
       mock_path = {
         exists = stub.new().returns(true),
         iter = function()

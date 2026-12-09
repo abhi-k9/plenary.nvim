@@ -51,7 +51,7 @@ local function CreateObjectReferenceInfoContainer()
 	-- Create new container.
 	local cContainer = {}
 
-	-- Contain [table/function] - [reference count] info.
+	-- Weak keys let the objects being measured be collected between snapshots.
 	local cObjectReferenceCount = {}
 	setmetatable(cObjectReferenceCount, {__mode = "k"})
 

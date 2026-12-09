@@ -21,6 +21,8 @@ local function geterror(assertion_message, failure_message, args)
   return message or failure_message
 end
 
+-- In a chain such as assert.are.same(a, b), indexing accumulates tokens.
+-- The final call resolves the assertion and applies the collected modifiers.
 local __state_meta = {
 
   __call = function(self, ...)

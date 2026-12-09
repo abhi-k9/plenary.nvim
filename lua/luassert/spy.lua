@@ -2,7 +2,8 @@
 local assert = require('luassert.assert')
 local util = require('luassert.util')
 
--- Spy metatable
+-- Capture arguments before the callback can mutate them. Save its return values
+-- as a second argument list and forward the complete tuple to the caller.
 local spy_mt = {
   __call = function(self, ...)
     local arguments = util.make_arglist(...)

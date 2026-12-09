@@ -1,3 +1,5 @@
+-- Manual throughput experiment. Set the fdfind working directory and profiler
+-- report path below for your machine before running this file.
 require("plenary.reload").reload_module "plenary"
 
 local Job = require "plenary.job"

@@ -16,6 +16,8 @@ function context_manager.with(obj, callable)
 
     local succeeded, result = pcall(callable, context)
 
+    -- Resume past the resource yield even if callable failed. Its error can
+    -- be raised after the generator has had a chance to release the resource.
     local done, _ = coroutine.resume(obj)
     assert(done, "Should be done")
 

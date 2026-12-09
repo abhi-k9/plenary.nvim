@@ -89,6 +89,8 @@ local function is_in_array_part(key, length)
   return type(key) == "number" and 1 <= key and key <= length and math.floor(key) == key
 end
 
+-- Print the array portion first, then group the other keys by type so table
+-- diffs in assertion failures are easier to read.
 local function get_sorted_keys(t)
   local keys = {}
   local nkeys = 0

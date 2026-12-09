@@ -36,6 +36,7 @@ jobs:
       - name: Run tests
         shell: bash
         run: |
+          # Job specs launch Unix commands by name. Prefer the Git Bash utilities on Windows.
           if [[ "$RUNNER_OS" == "Windows" ]]; then
             export PATH="/usr/bin:$PATH"
           fi

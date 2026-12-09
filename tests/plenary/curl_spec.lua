@@ -12,6 +12,8 @@ describe("CURL Wrapper:", function()
     end
     assert(not startup_error, startup_error)
 
+    -- Reuse one server across this spec. It binds a free port and publishes it
+    -- in the readiness file so parallel Neovim children can run independently.
     local ready = vim.fn.tempname()
     local python = vim.fn.executable "python3" == 1 and "python3" or "python"
     local stderr, exit_code = {}, nil

@@ -23,7 +23,7 @@ and returns table:
   headers = "The https response headers." (array)
   body    = "The http response body." (string)
 
-see test/plenary/curl_spec.lua for examples.
+see tests/plenary/curl_spec.lua for examples.
 
 author = github.com/tami5
 ]]
@@ -209,6 +209,8 @@ parse.request = function(opts)
       opts.raw_body = b
     end
   end
+  -- Build an argv list for Job. Each header or body remains one argument even
+  -- when it contains spaces. Job passes these arguments directly to curl.
   local result = { "-sSL", opts.dump }
   local append = function(v)
     if v then
@@ -252,7 +254,8 @@ parse.response = function(lines, dump_path, code)
   local status = nil
   local processed_headers = {}
 
-  -- Process headers in a single pass
+  -- Redirects can produce several HTTP header blocks. Keep the last status
+  -- and collect header fields from every block in the order curl wrote them.
   for _, line in ipairs(headers) do
     local status_match = line:match "^HTTP/%S*%s+(%d+)"
     if status_match then
@@ -287,6 +290,8 @@ local request = function(specs)
     dry_run = false,
   }, specs)
   opts.timeout = timeout
+  -- curl writes headers to a separate file so stdout can carry the response body.
+  -- dry_run only builds argv and needs no file to clean up.
   local dump_path
   if not opts.dump then
     if opts.dry_run then
@@ -315,6 +320,8 @@ local request = function(specs)
       on_stdout = opts.stream,
       on_exit = function(j, code, signal)
         local parsed, output
+        -- A completed transfer can carry an HTTP error status such as 404.
+        -- A curl process failure goes through on_error or the Lua error path.
         if code == 0 and signal == 0 then
           parsed, output = pcall(parse.response, j:result(), opts.dump[2], code)
         else

@@ -3,6 +3,8 @@ local uv = vim.loop
 
 local M = {}
 
+-- argc is the callback position expected by async.wrap. Adapt functions such
+-- as fs_opendir here when libuv puts an optional argument after the callback.
 local function add(name, argc, custom)
   local success, ret = pcall(a.wrap, custom or uv[name], argc)
 

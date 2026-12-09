@@ -4,7 +4,7 @@ local async, await = a.async, a.await
 return setmetatable({}, {
   __index = function(t, k)
     return async(function(...)
-      -- if we are in a fast event await the scheduler
+      -- Resume on the editor loop before calling an API restricted to that loop.
       if vim.in_fast_event() then
         await(a.scheduler())
       end

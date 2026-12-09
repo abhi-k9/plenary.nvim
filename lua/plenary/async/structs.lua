@@ -8,8 +8,8 @@ Deque.__index = Deque
 ---
 ---@return Deque
 function Deque.new()
-  -- the indexes are created with an offset so that the indices are consequtive
-  -- otherwise, when both pushleft and pushright are used, the indices will have a 1 length hole in the middle
+  -- first and last are inclusive. Starting one position apart gives length zero
+  -- and lets a push at either end claim the adjacent slot without moving entries.
   return setmetatable({ first = 0, last = -1 }, Deque)
 end
 

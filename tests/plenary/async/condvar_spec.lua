@@ -21,6 +21,8 @@ describe("condvar", function()
     eq(var, true)
   end)
 
+  -- notify_one may choose any waiter. Count resumptions so the test is
+  -- independent of the order in which the three coroutines wake.
   a.it("should be able to notify one when running", function()
     local counter = 0
 

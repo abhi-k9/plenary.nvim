@@ -23,6 +23,8 @@ local F = require "plenary.functional"
 local Job = {}
 Job.__index = Job
 
+-- Each start creates a new set of libuv handles. The spawn callback captures that
+-- run's handles so exit and pipe cleanup can finish together.
 local function close_safely(j, key)
   local handle = j[key]
 
@@ -115,6 +117,8 @@ function Job:new(o)
   obj.command = command
   obj.args = args
   obj._raw_cwd = o.cwd
+  -- libuv inherits the parent environment when env is absent. A supplied list
+  -- replaces it, so preserve an explicitly empty table and convert maps to NAME=VALUE.
   if o.env then
     if type(o.env) ~= "table" then
       error "[plenary.job] env has to be a table"
@@ -140,12 +144,11 @@ function Job:new(o)
     obj.detached = true
   end
 
-  -- enable_handlers: Do you want to do ANYTHING with the stdout/stderr of the proc
+  -- Handlers attach readers to stdout and stderr. A caller streaming output
+  -- through callbacks can disable recording to avoid retaining every line.
   obj.enable_handlers = F.if_nil(o.enable_handlers, true, o.enable_handlers)
 
-  -- enable_recording: Do you want to record stdout/stderr into a table.
-  --                    Since it cannot be enabled when enable_handlers is false,
-  --                    we try and make sure they are associated correctly.
+  -- Recording defaults to the handler setting because it depends on those readers.
   obj.enable_recording =
     F.if_nil(F.if_nil(o.enable_recording, o.enable_handlers, o.enable_recording), true, o.enable_recording)
 
@@ -320,7 +323,8 @@ local on_output = function(self, result_key, cb)
 
     local line, start, result_line, found_newline
 
-    -- We repeat forever as a coroutine so that we can keep calling this.
+    -- Each stream has its own coroutine. A partial line stays in result_line
+    -- across reads until a newline arrives or shutdown flushes the reader.
     while true do
       if data then
         data = data:gsub("\r", "")
@@ -333,21 +337,12 @@ local on_output = function(self, result_key, cb)
           line = string.sub(data, processed_index, start - 1)
           found_newline = start ~= data_length
 
-          -- Concat to last line if there was something there already.
-          --    This happens when "data" is broken into chunks and sometimes
-          --    the content is sent without any newlines.
+          -- Consecutive newlines represent an empty line. The end of a chunk
+          -- immediately after a newline contributes no further line.
           if result_line then
-            -- results[result_index] = results[result_index] .. line
             result_line = result_line .. line
-
-            -- Only put in a new line when we actually have new data to split.
-            --    This is generally only false when we do end with a new line.
-            --    It prevents putting in a "" to the end of the results.
           elseif start ~= processed_index or found_newline then
-            -- results[result_index] = line
             result_line = line
-
-            -- Otherwise, we don't need to do anything.
           end
 
           if found_newline then
@@ -410,6 +405,8 @@ function Job:_prepare_pipes()
   if self.writer then
     if Job.is_job(self.writer) then
       self.writer:_prepare_pipes()
+      -- Connect the handles before either process starts. _execute starts the
+      -- consumer first so it is already listening when the writer begins.
       self.stdin = self.writer.stdout
     elseif self.writer.write then
       self.stdin = self.writer
@@ -480,6 +477,7 @@ function Job:_execute()
   return self
 end
 
+--- Create fresh pipes and spawn the child. Results accumulate as the event loop runs.
 function Job:start()
   self:_reset()
   self:_prepare_pipes()
@@ -525,7 +523,7 @@ function Job:wait(timeout, wait_interval, should_redraw)
     return
   end
 
-  -- Wait five seconds, or until timeout.
+  -- Drive the event loop until shutdown has run the callbacks and closed the handles.
   local wait_result = vim.wait(timeout, function()
     if should_redraw then
       vim.cmd [[redraw!]]

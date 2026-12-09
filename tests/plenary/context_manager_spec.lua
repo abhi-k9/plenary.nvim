@@ -5,6 +5,7 @@ local Path = require "plenary.path"
 local with = context_manager.with
 local open = context_manager.open
 
+-- Locate the fixture relative to the spec itself so it works from another cwd.
 local README_STR_PATH = vim.fn.fnamemodify(debug_utils.sourced_filepath(), ":h:h:h") .. "/README.md"
 local README_FIRST_LINE = "# plenary.nvim"
 

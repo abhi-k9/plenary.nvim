@@ -2,6 +2,8 @@ local vim = vim
 
 local M = {}
 
+-- Older LSP clients expose a callback table keyed by method. Save the first
+-- handler seen for each method so an override can delegate to it.
 M._original_functions = {}
 
 --- Override an lsp method default callback

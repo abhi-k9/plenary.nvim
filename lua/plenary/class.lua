@@ -67,7 +67,7 @@ function Object:__tostring()
   return "Object"
 end
 
----You can call the class the initialize it without using `Object:new`.
+--- Calling a class allocates an instance and passes the arguments to its new method.
 ---@param self Object
 ---@param nil ...
 ---@return Object
