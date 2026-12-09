@@ -2,6 +2,8 @@ local Path = require "plenary.path"
 local path = Path.path
 local compat = require "plenary.compat"
 
+-- Express expected paths with slashes in the fixtures, then adapt separators
+-- and the drive prefix to the platform running this spec.
 local function native(name)
   return (name:gsub("/", path.sep))
 end

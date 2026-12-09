@@ -12,6 +12,7 @@ function M.arify(fn, argc)
   end
 end
 
+--- Decorate a function by passing its return values to map on every call.
 function M.create_wrapper(map)
   return function(to_wrap)
     return function(...)

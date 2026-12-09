@@ -2,6 +2,8 @@ local assert = require('luassert.assert')
 local match = require ('luassert.match')
 local s = require('say')
 
+-- Each factory validates the component matchers once and returns a predicate
+-- that can be applied to successive values.
 local function none(state, arguments, level)
   local level = (level or 1) + 1
   local argcnt = arguments.n

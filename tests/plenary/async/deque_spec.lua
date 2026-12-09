@@ -1,7 +1,7 @@
 local Deque = require("plenary.async.structs").Deque
 local eq = assert.are.same
 
--- just a helper to create the test deque
+-- Grow from both ends so iterator tests cross index zero in both directions.
 local function new_deque()
   local deque = Deque.new()
   eq(deque:len(), 0)

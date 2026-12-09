@@ -1,0 +1,70 @@
+# Working on Plenary
+
+## Run a spec from your checkout
+
+You can develop Plenary with a clean Neovim installation. The checkout is a
+Neovim runtime directory, so the test runner can load your local changes
+without a plugin manager.
+
+1. Install Neovim 0.8.3 or later and Git. The full suite also uses Make, curl,
+   Python 3, Bash, and common Unix utilities. On Windows, run these commands
+   from Git Bash with its Unix utilities on PATH. [Test environment](FORK.md)
+2. Clone the fork and enter its root. The minimal test configuration adds the
+   current directory to Neovim's runtime path.
+
+   ```sh
+   git clone https://github.com/abhi-k9/plenary.nvim.git
+   cd plenary.nvim
+   ```
+
+3. Run the spec for `plenary.functional.partial`. A successful run prints the
+   test name and exits with status 0.
+
+   ```sh
+   nvim --headless --noplugin -u scripts/minimal.vim \
+     -c "PlenaryBustedFile tests/plenary/functional_spec.lua { minimal_init = 'tests/minimal_init.vim' }"
+   ```
+
+   Open [the spec](tests/plenary/functional_spec.lua) beside
+   [the implementation](lua/plenary/functional.lua). The spec binds first
+   zero, then one, then more arguments to the same function. In `bind_n`,
+   each closure holds one argument until the final call supplies the rest.
+   To rerun a spec interactively, start `nvim --noplugin -u scripts/minimal.vim`
+   from this directory, open the spec, and run `:PlenaryBustedFile %`.
+
+4. Run `make test` for the full suite in `tests/plenary/`. Use `make lint`
+   with Luacheck installed and `stylua --check .` with StyLua installed for
+   the same static checks as CI. For filters, async specs, and reports, see
+   the [testing guide](TESTS_README.md).
+
+## Find the implementation and its tests
+
+| If you are changing | Start here | Follow it in |
+| --- | --- | --- |
+| Process execution and HTTP | [job.lua](lua/plenary/job.lua) owns the process and pipes. [curl.lua](lua/plenary/curl.lua) builds curl arguments and turns its output into a response. | [Job specs](tests/plenary/job_spec.lua) and [curl specs](tests/plenary/curl_spec.lua), which start a loopback [HTTP fixture](tests/fixtures/http_echo.py). |
+| Coroutines | [async.lua](lua/plenary/async/async.lua) connects a libuv callback to the next coroutine resume. [control.lua](lua/plenary/async/control.lua) builds channels and semaphores on top. Older plugins use the separate [future-based API](lua/plenary/async_lib/init.lua). | [Async specs](tests/plenary/async), grouped by primitive. |
+| Paths and directory traversal | [path.lua](lua/plenary/path.lua) handles platform-specific names and file operations. Both entry points in [scandir.lua](lua/plenary/scandir.lua) share the same entry filters. | [Path specs](tests/plenary/path_spec.lua), [separator cases](tests/plenary/relative_separators_spec.lua), and [scanner specs](tests/plenary/scandir_spec.lua). |
+| Text and filetypes | [strings.lua](lua/plenary/strings.lua) works with UTF-8 bytes, characters, and screen columns. [filetype.lua](lua/plenary/filetype.lua) combines name and content lookups. | [String specs](tests/plenary/strings_spec.lua) and [filetype specs](tests/plenary/filetype_spec.lua). |
+| Collections | [iterators.lua](lua/plenary/iterators.lua) wraps Lua's generator, parameter, and state. [py_list.lua](lua/plenary/collections/py_list.lua) supplies list operations and iterators. | [Iterator specs](tests/plenary/iterators_spec.lua) and [list specs](tests/plenary/py_list_spec.lua). |
+| Popup positioning and borders | [popup.create](lua/plenary/popup/init.lua) translates Vim popup options. [border.lua](lua/plenary/window/border.lua) draws the decoration in a second Neovim window. | [Popup specs](tests/plenary/popup_spec.lua) and [supported options](POPUP.md). |
+| The test runner | [plenary.vim](plugin/plenary.vim) registers the commands. [test_harness.lua](lua/plenary/test_harness.lua) starts a headless Neovim per spec. Inside the child, [busted.lua](lua/plenary/busted.lua) installs the test globals and runs the file. | [Harness specs](tests/plenary/test_harness_spec.lua) for exit codes and reports, [Busted specs](tests/plenary/simple_busted_spec.lua) for hooks and nesting. |
+
+When debugging a callback, check which event loop context runs it. A libuv
+callback can run during a Neovim fast event, where many editor APIs are
+unavailable. In a Plenary coroutine, `async.util.scheduler()` resumes on the
+editor loop. For an ordinary callback, `vim.schedule_wrap(fn)` schedules
+`fn` there. The [async API adapter](lua/plenary/async/api.lua) and the
+[test harness](lua/plenary/test_harness.lua) show both patterns.
+
+## Generated and bundled code
+
+| File | Where to make a change |
+| --- | --- |
+| [Base filetypes](data/plenary/filetypes/base.lua) | The [Linguist importer](scripts/update_filetypes_from_github.lua) matches GitHub languages to filetypes known to Neovim. Put a hand-maintained mapping in [builtin.lua](data/plenary/filetypes/builtin.lua), which loads afterward. |
+| [Vararg rotations](lua/plenary/vararg/rotate.lua) | Edit the [Jinja template](scripts/vararg/rotate.lua). From `scripts/`, run `python3 update_vararg.py` with Jinja2 and `lua-format` installed. The [rotation spec](tests/plenary/rotate_spec.lua) covers generated arities and the general fallback. |
+| [Assertion types](lua/plenary/_meta/_luassert.lua) | The [type generator](scripts/generate_luassert_types.lua) reads luassert's registered names to produce editor annotations. Runtime assertions live in the [bundled luassert](lua/luassert/init.lua), with messages provided by [say.lua](lua/say.lua). |
+
+For performance investigations, [plenary.benchmark](lua/plenary/benchmark/init.lua)
+times repeated calls and [plenary.profile](lua/plenary/profile.lua) exposes the
+bundled LuaJIT sampling profiler. The [large-job experiment](tests/manual/large_job_spec.lua)
+uses machine-specific paths and runs separately from the automated suite.

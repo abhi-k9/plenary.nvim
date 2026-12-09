@@ -6,6 +6,8 @@ M.describe = function(s, async_func)
   describe(s, async_func)
 end
 
+-- The harness expects a test to finish before running its teardown. Pump the
+-- event loop until the coroutine completes or the configured test timeout expires.
 M.it = function(s, async_func)
   it(s, util.will_block(async_func, tonumber(vim.env.PLENARY_TEST_TIMEOUT)))
 end

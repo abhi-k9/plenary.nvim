@@ -28,6 +28,7 @@ describe("async", function()
     local stat = 0
     local saved_arg
 
+    -- Omitting optional arguments must still leave the callback in slot four.
     local wrapped = a.wrap(function(inc, nil1, nil2, callback)
       assert(type(inc) == "number")
       assert(nil1 == nil)

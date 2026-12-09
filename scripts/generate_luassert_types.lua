@@ -1,3 +1,5 @@
+-- Loading luassert populates its namespaces. Enumerate the registered names
+-- to generate editor annotations for the assertion chains used in Plenary specs.
 require "luassert"
 local namespaces = require "luassert.namespaces"
 

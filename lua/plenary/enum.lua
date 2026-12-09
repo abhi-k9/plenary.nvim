@@ -57,8 +57,8 @@ local function make_enum(tbl)
     return setmetatable({ value = i }, Variant)
   end
 
-  -- we don't need __eq because the __eq metamethod will only ever be
-  -- invoked when they both have the same metatable
+  -- Each enum owns its Variant metatable. Looking up the same member returns
+  -- the same object, while members from separate enums have distinct identities.
 
   function Variant:__lt(o)
     return self.value < o.value

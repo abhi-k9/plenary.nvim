@@ -1,5 +1,7 @@
 local unpack = table.unpack or unpack
 
+-- luassert registers message templates by language. Calling say(key, vars)
+-- looks up the active language, falls back to English, and fills the placeholders.
 local registry = { }
 local current_namespace
 local fallback_namespace

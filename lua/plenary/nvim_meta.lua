@@ -10,6 +10,7 @@ local get_lua_version = function()
   error("NEOROCKS: Unsupported Lua Versions", _VERSION)
 end
 
+-- The test runner uses the UI state at module load to choose terminal or float output.
 return {
   -- Is run in `--headless` mode.
   is_headless = (#vim.api.nvim_list_uis() == 0),

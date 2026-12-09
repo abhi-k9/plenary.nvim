@@ -111,6 +111,8 @@ local function _normalize_path(filename, cwd)
 
     local parts = split_without_disk_name(filename)
     local idx = 1
+    -- Cancel each .. against the preceding component. Count leading .. steps
+    -- separately so a relative path that climbs to the root can regain its prefix.
     local initial_up_count = 0
 
     repeat
@@ -174,6 +176,8 @@ local check_self = function(self)
   return self
 end
 
+-- Resolve filesystem-dependent fields on first access. Path construction and
+-- joining work even for a filename that has yet to be created.
 Path.__index = function(t, k)
   local raw = rawget(Path, k)
   if raw then
@@ -231,8 +235,7 @@ function Path:new(...)
     path_input = args
   end
 
-  -- If we already have a Path, it's fine.
-  --   Just return it
+  -- Passing an existing Path preserves its identity, including cached fields.
   if Path.is_path(path_input) then
     return path_input
   end
@@ -280,15 +283,8 @@ function Path:_fs_filename()
 end
 
 function Path:_stat()
+  -- Stat each time so exists() and the type checks see later filesystem changes.
   return uv.fs_stat(self:_fs_filename()) or {}
-  -- local stat = uv.fs_stat(self:absolute())
-  -- if not self._absolute then return {} end
-
-  -- if not self._stat_result then
-  --   self._stat_result =
-  -- end
-
-  -- return self._stat_result
 end
 
 function Path:_st_mode()
@@ -299,6 +295,7 @@ function Path:joinpath(...)
   return Path:new(self.filename, ...)
 end
 
+--- Return a normalized absolute name. For a missing relative path, build it from the working directory.
 function Path:absolute()
   if self:is_absolute() then
     return _normalize_path(self.filename, self._cwd)
@@ -351,6 +348,8 @@ local function relative_comparison_path(name)
   return clean(name)
 end
 
+--- Strip a matching directory prefix in place and return the resulting filename.
+--- Compare whole path components so a base named `src` cannot trim `src-old`.
 function Path:make_relative(cwd)
   if is_uri(self.filename) then
     return self.filename
@@ -623,7 +622,8 @@ function Path:copy(opts)
       local entry_path = Path:new(entry)
       local suffix = table.remove(entry_path:_split())
       local new_dest = dest:joinpath(suffix)
-      -- clear destination as it might be Path table otherwise failing w/ extend
+      -- A Path is a table. Remove the parent destination before the deep merge
+      -- so the child gets its own Path object and cached fields.
       opts.destination = nil
       local new_opts = vim.tbl_deep_extend("force", opts, { destination = new_dest })
       -- nil: not overriden if `override = false`
@@ -787,6 +787,8 @@ function Path:_read_async(callback)
   end)
 end
 
+--- With no callback, read the whole file synchronously. Passing a callback starts a libuv read
+--- and delivers the contents to the callback on success.
 function Path:read(callback)
   if callback then
     return self:_read_async(callback)
@@ -903,6 +905,7 @@ function Path:iter()
   end
 end
 
+--- Read up to length bytes. A negative offset counts back from the end of the file.
 function Path:readbyterange(offset, length)
   self = check_self(self)
 

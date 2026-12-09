@@ -8,6 +8,8 @@ end
 describe("tbl utilities", function()
   it("should be able to freeze a table", function()
     local t = { 1, 2, 3 }
+    -- freeze returns a proxy. Read through it, then attempt writes through
+    -- that same reference to exercise its __newindex guard.
     local frozen = tbl.freeze(t)
     assert(t[1] == frozen[1])
     assert(t[2] == frozen[2])

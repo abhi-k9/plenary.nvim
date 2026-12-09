@@ -22,6 +22,8 @@ function stub.new(object, key, ...)
   local defaultfunc = fn or function()
     return unpack(return_values)
   end
+  -- Match per-call overrides before the default. Keep their argument lists
+  -- in registration order so overlapping matches resolve consistently.
   local oncalls = {}
   local callbacks = {}
   local stubfunc = function(...)

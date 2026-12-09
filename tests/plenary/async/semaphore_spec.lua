@@ -40,6 +40,8 @@ describe("semaphore", function()
     assert(next_permit ~= nil)
   end)
 
+  -- Hold the only permit before starting the second coroutine. Releasing it
+  -- then exercises the waiter handoff inside permit:forget().
   a.it("should permit the next waiting client when a permit is released", function()
     local sem = Semaphore.new(1)
     local permit = sem:acquire()

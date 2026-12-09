@@ -7,6 +7,8 @@ local uv = vim.loop
 
 local headless = require("plenary.nvim_meta").is_headless
 
+-- Derive the plugin's runtime path from this file. The working directory can
+-- belong to a downstream plugin running its own specs.
 local plenary_dir = vim.fn.fnamemodify(debug.getinfo(1).source:match "@?(.*[/\\])", ":p:h:h:h")
 
 local harness = {}
@@ -32,6 +34,8 @@ local get_nvim_output = function(job_id)
 end
 
 local function command_args(command)
+  -- Ex passes one string. Match the trailing Lua options table first so a path
+  -- containing spaces stays intact. Expand editor shortcuts such as % on a miss.
   local pathname, options = command:match "^(.-)%s+({.*})%s*$"
   local opts = options and assert(loadstring("return " .. options))() or nil
   pathname = pathname or command
@@ -103,6 +107,8 @@ local function test_paths(paths, opts)
   end
 
   local outputter = headless and print_output or get_nvim_output(res.job_id)
+  -- For a filter or JUnit run, each child writes its own JSON results. The
+  -- parent uses those files to count matches and assemble the combined report.
   local report_dir
   if opts.filter or opts.junit then
     report_dir = vim.fn.tempname()
@@ -157,6 +163,8 @@ local function test_paths(paths, opts)
     return finalize(opts, suites, failure, message)
   end
 
+  -- A timeout can mark a job done before its scheduled exit callback runs.
+  -- Count each child once so both paths can share completion handling.
   local function complete(job, err)
     if job.test_done then
       return
@@ -214,6 +222,8 @@ local function test_paths(paths, opts)
       )
     )
 
+    -- Stream a single spec live. For multiple specs, print each child's buffered
+    -- output together on exit so concurrent test names and traces stay together.
     local function output_single(_, data)
       if #paths == 1 and data ~= nil then
         outputter(res.bufnr, data)
@@ -341,6 +351,8 @@ function harness._find_files_to_run(directory)
     end
     i = i + 1
   end
+  -- Filesystem enumeration order varies. Sorting makes sequential runs and
+  -- the order of suites in a combined report reproducible.
   table.sort(files)
   return vim.tbl_map(Path.new, files)
 end

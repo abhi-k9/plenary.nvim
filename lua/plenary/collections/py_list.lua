@@ -15,6 +15,8 @@ local List = {}
 ---@return List: A new list object
 function List.new(tbl)
   if type(tbl) == "table" then
+    -- The caller's table becomes the list itself. Save its length before
+    -- installing the metatable that supplies list methods and __len.
     local len = #tbl
     local obj = setmetatable(tbl, List)
     obj._len = len

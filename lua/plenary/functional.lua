@@ -16,6 +16,8 @@ function f.join(array, sep)
   return table.concat(vim.tbl_map(tostring, array), sep)
 end
 
+-- Capture one leading argument per closure. Counting with select preserves the
+-- position of a bound nil when the remaining arguments arrive later.
 local function bind_n(fn, n, a, ...)
   if n == 0 then
     return fn

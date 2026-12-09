@@ -5,6 +5,8 @@ describe("relative path comparisons", function()
     assert.are.equal("file:///tmp/source", Path:new("file:///tmp/source"):make_relative "/tmp")
   end)
 
+  -- Exercise the host's path rules. A backslash can be part of a POSIX filename,
+  -- while Windows accepts mixed separators in drive and network-share paths.
   if Path.path.sep == "/" then
     it("preserves literal backslashes on POSIX", function()
       assert.are.equal([[a\b]], Path:new([[/tmp/a\b]]):make_relative "/tmp")

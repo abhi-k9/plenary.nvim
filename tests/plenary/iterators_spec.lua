@@ -99,7 +99,7 @@ describe("iterators", function()
     assert(not iter())
 
     local iter = i.range(3):stateful()
-    -- dump(iter:tolist())
+    -- A fresh stateful iterator starts at the beginning after the first is exhausted.
     eq(iter:tolist(), { 1, 2, 3 })
   end)
 

@@ -12,7 +12,7 @@ local get_stats = function(results)
 end
 
 local get_output = function(index, res, runs)
-  -- divine with a sutable one / 1e3, 1e6, 1e9
+  -- Samples are stored in nanoseconds. Scale only the displayed values.
   local time_types = { "ns", "μs", "ms" }
 
   local get_leading = function(time)

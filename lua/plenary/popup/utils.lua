@@ -14,6 +14,8 @@ utils.bounded = function(value, min, max)
   return value
 end
 
+-- Copy the supplied options before filling absent keys. Explicit false values
+-- matter for popup options such as posinvert.
 utils.apply_defaults = function(original, defaults)
   if original == nil then
     original = {}

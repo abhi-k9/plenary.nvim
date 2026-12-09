@@ -1,10 +1,8 @@
 -- module will not return anything, only register assertions with the main assert engine
 
--- assertions take 2 parameters;
--- 1) state
--- 2) arguments list. The list has a member 'n' with the argument count to check for trailing nils
--- 3) level The level of the error position relative to the called function
--- returns; boolean; whether assertion passed
+-- Each assertion receives the chain state, a counted argument list and the
+-- stack level for errors. Return a success flag and optionally replacement
+-- return values (e.g. the captures of a matching string pattern).
 
 local assert = require('luassert.assert')
 local astate = require ('luassert.state')

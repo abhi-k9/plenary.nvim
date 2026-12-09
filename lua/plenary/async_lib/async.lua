@@ -6,7 +6,8 @@ local tbl = require "plenary.tbl"
 
 local M = {}
 
----because we can't store varargs
+-- In the legacy protocol a suspended coroutine yields one future. Calling that
+-- future with step arranges for the next resume. A finished coroutine returns its results.
 local function callback_or_next(step, thread, callback, ...)
   local stat = f.first(...)
 

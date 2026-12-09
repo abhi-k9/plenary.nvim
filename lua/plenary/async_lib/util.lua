@@ -125,13 +125,9 @@ function Semaphore.new(initial_permits)
   return setmetatable({ permits = initial_permits, handles = {} }, Semaphore)
 end
 
----async function, blocks until a permit can be acquired
----example:
----local semaphore = Semaphore.new(1024)
----local permit = await(semaphore:acquire())
----permit:forget()
----when a permit can be acquired returns it
----call permit:forget() to forget the permit
+--- Wait for a permit before entering a limited-concurrency section.
+--- local permit = await(semaphore:acquire())
+--- After using the resource, call permit:forget() once so another coroutine can acquire it.
 Semaphore.acquire = a.wrap(function(self, callback)
   if self.permits > 0 then
     self.permits = self.permits - 1
@@ -301,9 +297,8 @@ M.protected = async(function(future)
   end
 end)
 
----This will COMPLETELY block neovim
----please just use a.run unless you have a very special usecase
----for example, in plenary test_harness you must use this
+--- Wait synchronously for a legacy future. vim.wait processes the callbacks
+--- that can complete it while the calling function waits.
 ---@param future Future
 ---@param timeout number: Stop blocking if the timeout was surpassed. Default 2000.
 M.block_on = function(future, timeout)

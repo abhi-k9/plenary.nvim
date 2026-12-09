@@ -1,3 +1,5 @@
+-- Build data/plenary/filetypes/base.lua by matching Linguist entries to Neovim
+-- filetypes. Reuse build/languages.yml between runs unless a refresh is requested.
 local FORCE_DOWNLOAD = false
 
 local log = require('plenary.log')

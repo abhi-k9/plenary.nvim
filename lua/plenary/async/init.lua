@@ -1,6 +1,6 @@
 ---@brief [[
---- NOTE: This API is still under construction.
----         It may change in the future :)
+--- Coroutine entry points live in async.lua. The lookup table below attaches
+--- libuv, editor APIs, and coordination helpers to the same public namespace.
 ---@brief ]]
 
 local lookups = {

@@ -51,6 +51,7 @@ describe("List", function()
   end)
   it("can be partitioned based on a predicate", function()
     local l = List.from_iter(Iter.range(1, 10))
+    -- partition lives on the iterator returned by List:iter() and yields two Lists.
     local evens, odds = l:iter():partition(function(e)
       return e % 2 == 0
     end)

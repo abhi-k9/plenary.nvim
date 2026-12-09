@@ -2,6 +2,8 @@ local json = require "plenary.json"
 local eq = assert.are.same
 
 describe("json", function()
+  -- Spaces and line endings in these expectations are significant. They keep
+  -- errors reported by a downstream JSON parser aligned with the original text.
   it("replace comments with whitespace", function()
     eq(json.json_strip_comments '//comment\n{"a":"b"}', '         \n{"a":"b"}')
     eq(json.json_strip_comments '/*//comment*/{"a":"b"}', '             {"a":"b"}')

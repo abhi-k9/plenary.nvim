@@ -71,7 +71,7 @@ local default_config = {
   end,
 }
 
--- {{{ NO NEED TO CHANGE
+-- Logger construction and output {{{
 local log = {}
 
 local unpack = unpack or table.unpack
@@ -124,7 +124,8 @@ log.new = function(config, standalone)
   end
 
   local log_at_level = function(level, level_config, message_maker, ...)
-    -- Return early if we're below the config.level
+    -- Format only enabled messages. Inspecting tables and finding the caller
+    -- can be much more expensive than the level check.
     if level < levels[config.level] then
       return
     end

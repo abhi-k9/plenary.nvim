@@ -1,5 +1,6 @@
 
-" Create commands for running busted.
+" Forward the complete argument string so the Lua harness can split a path
+" containing spaces from the optional trailing table of test options.
 command! -nargs=+ -complete=file PlenaryBustedFile
       \ call luaeval("require('plenary.test_harness').test_file_command(_A)", <q-args>)
 

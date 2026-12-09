@@ -68,6 +68,8 @@ class LoopbackServer(ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address
 
 
+# Port zero lets the OS choose a free port. The Lua spec waits for the port
+# file before sending its first request.
 with LoopbackServer(("127.0.0.1", 0), EchoHandler) as server:
     Path(argv[1]).write_text(str(server.server_port), encoding="ascii")
     server.serve_forever()

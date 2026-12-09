@@ -7,6 +7,8 @@ local uv = vim.loop
 
 local m = {}
 
+-- Compile the subset of gitignore globs handled here into Lua patterns once per root.
+-- A matching negated pattern can include a path excluded by an ignore pattern.
 local make_gitignore = function(basepath)
   local patterns = {}
   local valid = false
@@ -109,6 +111,8 @@ local function emit(opts, data, entry, typ)
   end
 end
 
+-- Both scanners use this step. Queue a visible directory within the depth limit
+-- even when its own name fails the result filter, so its children can still match.
 local process_item = function(opts, name, typ, current_dir, next_dir, bp, data, giti, msp)
   if opts.hidden or name:sub(1, 1) ~= "." then
     if typ == "directory" then
@@ -208,6 +212,8 @@ m.scan_dir_async = function(path, opts)
     end
   end
 
+  -- One directory read is in flight at a time. Cancellation sets a flag checked
+  -- both on return from libuv and between entries (on_insert can cancel a scan).
   local function scan_next()
     local current_dir = table.remove(next_dir, 1)
     if cancelled or not current_dir then
@@ -468,6 +474,8 @@ local gen_ls = function(data, path, opts)
     return file
   end
 
+  -- The second return value gives column ranges for highlighting each formatted row.
+  -- Keep the rows and ranges paired when grouping directories at the end.
   local results, sections = {}, {}
 
   local users_tbl = os_sep ~= "\\" and {} or nil

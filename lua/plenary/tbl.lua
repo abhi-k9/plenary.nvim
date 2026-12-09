@@ -16,6 +16,8 @@ function tbl.apply_defaults(original, defaults)
   return original
 end
 
+-- Callback results may include trailing nils. Store the arity alongside the
+-- array so unpack can reconstruct the original return values.
 function tbl.pack(...)
   return { n = select("#", ...), ... }
 end
@@ -24,7 +26,7 @@ function tbl.unpack(t, i, j)
   return unpack(t, i or 1, j or t.n or #t)
 end
 
----Freeze a table. A frozen table is not able to be modified.
+--- Return a read-only view of the original table. Nested values are shared.
 ---http://lua-users.org/wiki/ReadOnlyTables
 ---@param t table
 ---@return table

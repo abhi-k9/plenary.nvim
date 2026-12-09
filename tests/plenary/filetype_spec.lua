@@ -5,6 +5,8 @@ describe("filetype", function()
     local opts = { fs_access = false }
     local path = vim.fn.tempname()
     vim.fn.writefile({ "#!/usr/bin/env python3" }, path)
+    -- An extensionless path makes the shebang the only clue. A match reveals
+    -- whether detection read the file.
     local detected = filetype.detect(path, opts)
     local default = filetype.detect(path)
     vim.fn.delete(path)

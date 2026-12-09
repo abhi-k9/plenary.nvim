@@ -3,6 +3,7 @@ local uv = vim.loop
 
 local M = {}
 
+-- Each entry constructs a legacy future. Callers await it to receive the libuv callback values.
 local function add(name, argc)
   local success, ret = pcall(a.wrap, uv[name], argc)
 

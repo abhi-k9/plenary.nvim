@@ -14,9 +14,8 @@ end
 ---@param ms number
 M.sleep = a.wrap(defer_swapped, 2)
 
----This will COMPLETELY block neovim
----please just use a.run unless you have a very special usecase
----for example, in plenary test_harness you must use this
+--- Wait synchronously for an async function and return its values or raise its error.
+--- Used by the test harness. vim.wait processes events that can resume the coroutine.
 ---@param async_function Future
 ---@param timeout number: Stop blocking if the timeout was surpassed. Default 2000.
 M.block_on = function(async_function, timeout)
@@ -53,6 +52,8 @@ M.will_block = function(async_function, timeout)
   end
 end
 
+--- Start all functions and wait for every callback. Each result tuple is stored
+--- at its input index, so completion order does not affect the returned list.
 M.join = function(async_fns)
   local len = #async_fns
   local results = {}
@@ -83,7 +84,8 @@ M.join = function(async_fns)
   return results
 end
 
----Returns a result from the future that finishes at the first
+--- Start the callback-style functions and resume with the first callback's values.
+--- The remaining operations continue running.
 ---@param async_functions table: The futures that you want to select
 ---@return ...
 M.run_first = a.wrap(function(async_functions, step)
@@ -103,7 +105,7 @@ M.run_first = a.wrap(function(async_functions, step)
   end
 end, 2)
 
----Returns a result from the functions that finishes at the first
+--- Run each coroutine and return the first result through run_first.
 ---@param funcs table: The async functions that you want to select
 ---@return ...
 M.race = function(funcs)
@@ -121,6 +123,8 @@ M.run_all = function(async_fns, callback)
   end, callback)
 end
 
+-- A wrapped leaf can fail while starting the operation. Give it an explicit
+-- callback inside pcall, then await the oneshot for the eventual result.
 function M.apcall(async_fn, ...)
   local nargs = a.get_leaf_function_argc(async_fn)
   if nargs then

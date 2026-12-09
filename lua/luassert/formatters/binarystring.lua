@@ -1,3 +1,4 @@
+-- Show binary assertion values as rows of hex and text so invisible bytes can be compared.
 local format = function (str)
   if type(str) ~= "string" then return nil end
   local result = "Binary string length; " .. tostring(#str) .. " bytes\n"

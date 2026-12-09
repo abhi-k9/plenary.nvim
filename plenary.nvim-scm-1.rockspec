@@ -1,3 +1,4 @@
+-- Development rockspec. Tagged releases use rockspec.template in the release workflow.
 local _MODREV, _SPECREV = 'scm', '-1'
 rockspec_format = "3.0"
 package = 'plenary.nvim'

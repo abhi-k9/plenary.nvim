@@ -1,6 +1,8 @@
 local namespace = require 'luassert.namespaces'
 local util = require 'luassert.util'
 
+-- Building a matcher records its arguments and modifiers. The resulting
+-- callable tests a value later, for example when comparing spy arguments.
 local matcher_mt = {
   __call = function(self, value)
     return self.callback(value) == self.mod

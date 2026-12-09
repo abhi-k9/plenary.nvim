@@ -2,6 +2,8 @@ local f = require "plenary.functional"
 
 describe("functional", function()
   describe("partial", function()
+    -- Joining makes argument order visible. Counting with select also catches
+    -- an extra nil that would disappear when the arguments are put in a table.
     local function args(...)
       assert.is.equal(4, select("#", ...))
       return table.concat({ ... }, ",")

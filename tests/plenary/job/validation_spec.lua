@@ -1,5 +1,7 @@
 local Job = require "plenary.job"
 
+-- These cases stop after construction so failures point at argument parsing
+-- before any child process or pipes are involved.
 describe("Job Validation", function()
   it("does not require command when called with array method", function()
     local ok, j = pcall(Job.new, Job, { "ls" })

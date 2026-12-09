@@ -48,7 +48,8 @@ local create_horizontal_line = function(title, pos, width, left_char, mid_char, 
   )
   local ranges = {}
   if title_len ~= 0 then
-    -- Need to calculate again due to multi-byte characters
+    -- Layout uses display cells. Neovim's highlight ranges use zero-based byte
+    -- offsets, so recalculate the title endpoints from the actual border text.
     local r_start = string.len(left_char) + math.max(left_start, 0) * string.len(mid_char)
     ranges = { { r_start, r_start + string.len(title) } }
   end
@@ -237,9 +238,7 @@ function Border:__align_calc_config(content_win_options, border_win_options)
   return nvim_win_config
 end
 
--- Sets the size and position of the given Border.
--- Can be used to create a new window (with `create_window = true`)
--- or change an existing one
+-- Move the existing border float with its content window, rebuilding the title ranges.
 function Border:move(content_win_options, border_win_options)
   -- Update lines in border buffer, and get config for border window
   local nvim_win_config = self:__align_calc_config(content_win_options, border_win_options)

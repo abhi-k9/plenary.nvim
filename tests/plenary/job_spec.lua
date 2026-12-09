@@ -32,6 +32,8 @@ local tables_equal = function(t1, t2)
   return true
 end
 
+-- Check live output while stdin is still open. For example, cat waits for
+-- EOF before exiting, but the test can already inspect the lines it echoed.
 local wait_for_result = function(job, result)
   if type(result) == "string" then
     result = { result }

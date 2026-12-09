@@ -72,13 +72,9 @@ function Semaphore.new(initial_permits)
   return setmetatable({ permits = initial_permits, handles = {} }, Semaphore)
 end
 
----async function, blocks until a permit can be acquired
----example:
----local semaphore = Semaphore.new(1024)
----local permit = semaphore:acquire()
----permit:forget()
----when a permit can be acquired returns it
----call permit:forget() to forget the permit
+--- Wait for a permit before entering a limited-concurrency section.
+--- local permit = semaphore:acquire()
+--- After using the resource, call permit:forget() once so another coroutine can acquire it.
 Semaphore.acquire = a.wrap(function(self, callback)
   if self.permits > 0 then
     self.permits = self.permits - 1
@@ -218,6 +214,8 @@ M.channel.mpsc = function()
     if deque:is_empty() then
       condvar:wait()
     end
+    -- Sends push left, so the left end holds the newest message. last() consumes
+    -- the backlog, while recv() takes one message from the right in FIFO order.
     local val = deque:popleft()
     deque:clear()
     return unpack(val or {})

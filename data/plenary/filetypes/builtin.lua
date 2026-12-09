@@ -1,3 +1,5 @@
+-- These overrides load after the generated base mappings. Expand each known
+-- interpreter into the full shebang spellings used by the detector.
 local shebang_prefixes = { '/usr/bin/', '/bin/', '/usr/bin/env ', '/bin/env ' }
 local shebang_fts = {
   ['fish'] = 'fish',

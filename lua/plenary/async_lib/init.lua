@@ -1,6 +1,6 @@
 ---@brief [[
---- NOTE: This API is still under construction.
----         It may change in the future :)
+--- Legacy future-based API for plugins using async/await explicitly.
+--- New coroutine-based code lives in plenary.async.
 ---@brief ]]
 
 local exports = require "plenary.async_lib.async"

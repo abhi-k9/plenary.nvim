@@ -12,6 +12,8 @@ local function run(command)
     "-c",
     command,
     "-c",
+    -- A successful harness command exits Neovim itself. This distinct code
+    -- makes a command that unexpectedly returns visible to the parent test.
     "99cq",
   }
   return vim.v.shell_error, output

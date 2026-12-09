@@ -16,6 +16,8 @@ end
 local mock
 mock = {
   new = function(object, dostub, func, self, key)
+    -- Wrapping mutates tables in place. Track identity so nested tables shared
+    -- by several fields, including cycles, are wrapped only once.
     local visited = {}
     local function do_mock(object, self, key)
       local mock_handlers = {

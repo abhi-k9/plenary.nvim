@@ -22,15 +22,9 @@ local exports = {}
 local Iterator = {}
 Iterator.__index = Iterator
 
----Makes a for loop work
----If not called without param or state, will just generate with the starting state
----This is useful because the original luafun will also return param and state in addition to the iterator as a multival
----This can cause problems because when using iterators as expressions the multivals can bleed
----For example i.iter { 1, 2, i.iter { 3, 4 } } will not work because the inner iterator returns a multival thus
----polluting the list with internal values.
----So instead we do not return param and state as multivals when doing wrap
----This causes the first loop iteration to call param and state with nil because we didn't return them as multivals
----We have to use or to check for nil and default to interal starting state and param
+--- A generic for loop calls the iterator with a parameter and the previous state.
+--- Keep the starting pair on the object so an iterator can also be stored as a single
+--- value, e.g. the last element in a list, without expanding into three Lua values.
 function Iterator:__call(param, state)
   return self.gen(param or self.param, state or self.state)
 end
@@ -171,6 +165,7 @@ function Iterator:for_each(fn)
   until state == nil
 end
 
+--- Keep the current position inside a coroutine so successive calls can omit the loop state.
 function Iterator:stateful()
   return wrap(
     co.wrap(function()
@@ -408,9 +403,9 @@ do
 
     local first_arg = f.first(...)
 
-    -- experimental part
+    -- Visit a nested iterator first. Append the outer iterator starting at its
+    -- saved position so iteration continues with its next sibling afterward.
     if getmetatable(first_arg) == Iterator then
-      -- attach the iterator to the rest
       local new_iter = (first_arg .. wrap(state[1], state[2], state_x)):flatten()
       -- advance the iterator by one
       return it(new_iter, new_iter.gen(new_iter.param, new_iter.state))
