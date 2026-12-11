@@ -6,7 +6,7 @@ You can develop Plenary with a clean Neovim installation. The checkout is a
 Neovim runtime directory, so the test runner can load your local changes
 without a plugin manager.
 
-1. Install Neovim 0.8.3 or later and Git. The full suite also uses Make, curl,
+1. Install Neovim 0.12.x or 0.13.x and Git. The full suite also uses Make, curl,
    Python 3, Bash, and common Unix utilities. On Windows, run these commands
    from Git Bash with its Unix utilities on PATH. [Test environment](FORK.md)
 2. Clone the fork and enter its root. The minimal test configuration adds the

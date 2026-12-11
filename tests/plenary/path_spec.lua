@@ -22,7 +22,7 @@ describe("Path", function()
   describe("absolute", function()
     it(".absolute()", function()
       local p = Path:new { "README.md", sep = "/" }
-      assert.are.same(p:absolute(), vim.fn.fnamemodify("README.md", ":p"))
+      assert.are.same(native(vim.fn.fnamemodify("README.md", ":p")), p:absolute())
     end)
 
     it("can determine absolute paths", function()
@@ -38,7 +38,7 @@ describe("Path", function()
 
     it("will normalize the path", function()
       local p = Path:new { "lua", "..", "README.md", sep = "/" }
-      assert.are.same(p:absolute(), vim.fn.fnamemodify("README.md", ":p"))
+      assert.are.same(native(vim.fn.fnamemodify("README.md", ":p")), p:absolute())
     end)
   end)
 
@@ -109,7 +109,7 @@ describe("Path", function()
   describe(":make_relative", function()
     it("can take absolute paths and make them relative to the cwd", function()
       local p = Path:new { "lua", "plenary", "path.lua" }
-      local absolute = vim.loop.cwd() .. path.sep .. p.filename
+      local absolute = vim.uv.cwd() .. path.sep .. p.filename
       local relative = Path:new(absolute):make_relative()
       assert.are.same(relative, p.filename)
     end)
@@ -125,7 +125,7 @@ describe("Path", function()
 
     it("can take double separator absolute paths and make them relative to the cwd", function()
       local p = Path:new { "lua", "plenary", "path.lua" }
-      local absolute = vim.loop.cwd() .. path.sep .. path.sep .. p.filename
+      local absolute = vim.uv.cwd() .. path.sep .. path.sep .. p.filename
       local relative = Path:new(absolute):make_relative()
       assert.are.same(relative, p.filename)
     end)
@@ -430,7 +430,7 @@ describe("Path", function()
       assert(p:exists())
 
       assert(pcall(p.rename, p, { new_name = "../some_random_filename.lua" }))
-      assert.are.same(vim.loop.fs_realpath(Path:new("../some_random_filename.lua"):absolute()), p:absolute())
+      assert.are.same(vim.uv.fs_realpath(Path:new("../some_random_filename.lua"):absolute()), p:absolute())
 
       p:rm()
     end)
@@ -475,7 +475,7 @@ describe("Path", function()
       assert(pcall(p.exists, p))
 
       p:rm()
-      Path:new(vim.loop.fs_realpath "../some_random_filename.lua"):rm()
+      Path:new(vim.uv.fs_realpath "../some_random_filename.lua"):rm()
     end)
 
     it("cannot copy an existing file if override false", function()
@@ -510,7 +510,7 @@ describe("Path", function()
     end)
 
     it("can copy directories recursively", function()
-      -- vim.tbl_flatten doesn't work here as copy doesn't return a list
+      -- copy returns a map keyed by destination Path
       local flatten
       flatten = function(ret, t)
         for _, v in pairs(t) do
@@ -601,7 +601,7 @@ describe("Path", function()
 
   describe("parents", function()
     it("should extract the ancestors of the path", function()
-      local p = Path:new(vim.loop.cwd())
+      local p = Path:new(vim.uv.cwd())
       local parents = p:parents()
       assert(compat.islist(parents))
       for _, parent in pairs(parents) do
@@ -609,7 +609,7 @@ describe("Path", function()
       end
     end)
     it("should return itself if it corresponds to path.root", function()
-      local p = Path:new(Path.path.root(vim.loop.cwd()))
+      local p = Path:new(Path.path.root(vim.uv.cwd()))
       assert.are.same(p:parent(), p)
     end)
   end)

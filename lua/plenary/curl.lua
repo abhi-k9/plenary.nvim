@@ -37,7 +37,7 @@ local F = require "plenary.functional"
 local J = require "plenary.job"
 local P = require "plenary.path"
 local compat = require "plenary.compat"
-local uv = vim.loop
+local uv = vim.uv
 
 -- Utils ----------------------------------------------------
 -------------------------------------------------------------

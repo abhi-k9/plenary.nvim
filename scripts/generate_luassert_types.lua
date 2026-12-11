@@ -91,6 +91,6 @@ for _, modifier in ipairs(modifiers) do
   table.insert(content, ("---@field %s Luassert"):format(fix_reserved_words(modifier)))
 end
 
-local fd = assert(vim.loop.fs_open("./lua/plenary/_meta/_luassert.lua", "w", 438))
-assert(vim.loop.fs_write(fd, table.concat(content, "\n"), 0))
-assert(vim.loop.fs_close(fd))
+local fd = assert(vim.uv.fs_open("./lua/plenary/_meta/_luassert.lua", "w", 438))
+assert(vim.uv.fs_write(fd, table.concat(content, "\n"), 0))
+assert(vim.uv.fs_close(fd))

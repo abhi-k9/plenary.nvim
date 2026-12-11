@@ -266,7 +266,7 @@ function popup.create(what, vim_options)
   end
 
   if vim_options.time then
-    local timer = vim.loop.new_timer()
+    local timer = vim.uv.new_timer()
     timer:start(
       vim_options.time,
       0,

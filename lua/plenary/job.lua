@@ -1,5 +1,5 @@
 local vim = vim
-local uv = vim.loop
+local uv = vim.uv
 local compat = require "plenary.compat"
 
 local F = require "plenary.functional"

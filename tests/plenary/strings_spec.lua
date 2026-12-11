@@ -35,7 +35,7 @@ describe("strings", function()
       setfenv(chunk, setmetatable({ jit = false }, { __index = _G }))
       local fallback = chunk()
       local done, err
-      local timer = vim.loop.new_timer()
+      local timer = vim.uv.new_timer()
       timer:start(0, 0, function()
         timer:close()
         local ok, message = pcall(function()

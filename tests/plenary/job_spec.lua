@@ -336,13 +336,13 @@ describe("Job", function()
     end)
 
     it("should not timeout when completing fast jobs", function()
-      local start = vim.loop.hrtime()
+      local start = vim.uv.hrtime()
 
       local job = Job:new { command = "ls" }
 
       job:sync()
 
-      assert((vim.loop.hrtime() - start) / 1e9 < 1, "Should not take one second to complete")
+      assert((vim.uv.hrtime() - start) / 1e9 < 1, "Should not take one second to complete")
     end)
 
     it("should return the return code as well", function()
@@ -675,7 +675,7 @@ describe("Job", function()
         return
       end
 
-      local input_pipe = vim.loop.new_pipe(false)
+      local input_pipe = vim.uv.new_pipe(false)
 
       local stdout_results = {}
       local fzf = Job:new {
@@ -713,7 +713,7 @@ describe("Job", function()
         return
       end
 
-      local input_pipe = vim.loop.new_pipe(false)
+      local input_pipe = vim.uv.new_pipe(false)
 
       local stdout_results = {}
       local fzf = Job:new {
