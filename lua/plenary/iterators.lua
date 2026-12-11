@@ -173,7 +173,7 @@ function Iterator:stateful()
         co.yield(f.first(...), ...)
       end)
 
-      -- too make sure that we always return nil if there are no more
+      -- Repeated calls after exhaustion should keep returning nil.
       while true do
         co.yield()
       end
@@ -182,22 +182,6 @@ function Iterator:stateful()
     nil
   )
 end
-
--- function Iterator:stateful()
---   local gen, param, state = self.gen, self.param, self.state
-
---   local function return_and_set_state(state_x, ...)
---     state = state_x
---     if state == nil then return end
---     return state_x, ...
---   end
-
---   local stateful_gen = function()
---     return return_and_set_state(gen(param, state))
---   end
-
---   return wrap(stateful_gen, false, false)
--- end
 
 --------------------------------------------------------------------------------
 -- Generators

@@ -8,8 +8,13 @@ describe("plenary.popup", function()
     vim.cmd [[highlight PopupColor2 ctermbg=lightcyan guibg=lightcyan]]
   end)
 
-  -- TODO: Probably want to clear all the popups between iterations
-  -- after_each(function() end)
+  after_each(function()
+    for _, win in ipairs(vim.api.nvim_list_wins()) do
+      if vim.api.nvim_win_is_valid(win) and vim.api.nvim_win_get_config(win).relative ~= "" then
+        vim.api.nvim_win_close(win, true)
+      end
+    end
+  end)
 
   it("can create a very simple window", function()
     local win_id = popup.create("hello there", {
@@ -40,7 +45,7 @@ describe("plenary.popup", function()
       highlight = "PopupColor1",
     })
 
-    eq("Normal:PopupColor1,EndOfBuffer:PopupColor1", vim.api.nvim_win_get_option(win_id, "winhl"))
+    eq("Normal:PopupColor1,EndOfBuffer:PopupColor1", vim.wo[win_id][0].winhl)
   end)
 
   it("can create a border", function()
@@ -64,7 +69,7 @@ describe("plenary.popup", function()
     })
 
     local border_win_id = opts.border.win_id
-    eq("Normal:PopupColor2", vim.api.nvim_win_get_option(border_win_id, "winhl"))
+    eq("Normal:PopupColor2", vim.wo[border_win_id][0].winhl)
   end)
 
   it("can ignore border highlight with no border", function()
@@ -147,18 +152,74 @@ describe("plenary.popup", function()
     end)
   end)
 
-  describe("cursor", function()
-    pending("not yet tested", function()
-      popup.create({ "option 1", "option 2" }, {
-        line = "cursor+2",
-        col = "cursor+2",
-        border = { 1, 1, 1, 1 },
-        enter = true,
-        cursorline = true,
-        callback = function(win_id, sel)
-          print(sel)
-        end,
-      })
-    end)
+  it("sets wrap locally when autocommands are suppressed", function()
+    local original = vim.wo.wrap
+    local win = popup.create("hello", { enter = false, wrap = not original, noautocmd = true })
+    eq(not original, vim.wo[win][0].wrap)
+    eq(original, vim.wo.wrap)
+  end)
+
+  it("closes the popup and its border when the source cursor moves", function()
+    local win, config = popup.create("hello", { enter = false, moved = "any", border = true })
+    vim.api.nvim_exec_autocmds("CursorMoved", { buffer = 0 })
+    eq(false, vim.api.nvim_win_is_valid(win))
+    eq(false, vim.api.nvim_win_is_valid(config.border.win_id))
+    eq(nil, popup._borders[win])
+  end)
+
+  it("replaces the title highlight when the border is redrawn", function()
+    local _, config = popup.create("hello world", { border = true, title = "one", titlehighlight = "PopupColor1" })
+    local border = config.border
+    border:change_title("two", "NW")
+    local ns = vim.api.nvim_get_namespaces()["plenary.window.border"]
+    local marks = vim.api.nvim_buf_get_extmarks(border.bufnr, ns, 0, -1, { details = true })
+    eq(1, #marks)
+    eq("PopupColor1", marks[1][4].hl_group)
+    eq(#"╔", marks[1][3])
+    eq(#"╔ two ", marks[1][4].end_col)
+  end)
+
+  it("calls the selection callback once for the row under the cursor", function()
+    local selections = {}
+    local win = popup.create({ "option 1", "option 2" }, {
+      line = "cursor+2",
+      col = "cursor+2",
+      cursorline = true,
+      callback = function(win_id, selection)
+        table.insert(selections, { win_id, selection })
+      end,
+    })
+    local buf = vim.api.nvim_win_get_buf(win)
+    vim.api.nvim_win_set_cursor(win, { 2, 0 })
+    popup.execute_callback(buf)
+    popup.execute_callback(buf)
+    eq({ { win, "option 2" } }, selections)
+    eq(false, vim.api.nvim_win_is_valid(win))
+  end)
+
+  it("returns selected text from an existing buffer", function()
+    local buf = vim.api.nvim_create_buf(false, true)
+    vim.api.nvim_buf_set_lines(buf, 0, -1, false, { "first", "second" })
+    local selected
+    local win = popup.create(buf, {
+      callback = function(_, text)
+        selected = text
+      end,
+    })
+    vim.api.nvim_win_set_cursor(win, { 2, 0 })
+    popup.execute_callback(buf)
+    eq("second", selected)
+    vim.api.nvim_buf_delete(buf, {})
+  end)
+
+  it("drops callbacks when a popup is dismissed without a selection", function()
+    local win = popup.create("dismiss", {
+      callback = function()
+        error "unexpected callback"
+      end,
+    })
+    local buf = vim.api.nvim_win_get_buf(win)
+    vim.api.nvim_win_close(win, true)
+    eq(nil, popup._callbacks[buf])
   end)
 end)

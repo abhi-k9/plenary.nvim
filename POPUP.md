@@ -42,21 +42,23 @@ Unlikely (due to not sure if people are using):
 
 ## Progress
 
-Suported Features:
+Supported features
 
 - [x] what
     - string
     - list of strings
+    - existing buffer number
 - [x] popup_create-arguments
     - [x] border
     - [x] borderchars
     - [x] col
+    - [x] callback on selection with Enter
     - [x] cursorline
     - [x] highlight
     - [x] line
     - [x] {max,min}{height,width}
     - [?] moved
-        - [x] "any"
+        - [x] "any" closes the popup when the cursor moves in the source buffer
         - [ ] "word"
         - [ ] "WORD"
         - [ ] "expr"
@@ -67,7 +69,7 @@ Suported Features:
     - [x] posinvert
     - [x] time
     - [x] title
-    - [x] wrap
+    - [x] wrap is local to the popup and honors `noautocmd`
     - [x] zindex
 
 ## All known unimplemented vim features at the moment
@@ -79,7 +81,6 @@ Suported Features:
 - filter
 - filtermode
 - mapping
-- callback
 - mouse:
     - mousemoved
     - close

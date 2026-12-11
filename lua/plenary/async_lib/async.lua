@@ -148,10 +148,10 @@ M.await = function(future)
   return future(nil)
 end
 
----Same as await but can await multiple futures.
----If the futures have libuv leaf futures they will be run concurrently
+---Await all futures concurrently. Each result is a table of the values
+---returned by the corresponding future, in input order.
 ---@param futures table
----@return table: returns a table of results that each future returned. Note that if the future returns multiple values they will be packed into a table.
+---@return table
 M.await_all = function(futures)
   assert(type(futures) == "table", "type error :: expected table")
   return M.await(M.join(futures))

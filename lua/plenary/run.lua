@@ -4,23 +4,11 @@ local run = {}
 
 --- Open the command in a floating terminal and return its buffer and window IDs.
 run.with_displayed_output = function(title_text, cmd, opts)
-  local views = floatwin.centered_with_top_win(title_text)
+  local views = floatwin.centered_with_top_win(title_text, opts)
 
-  local job_id = vim.fn.termopen(cmd)
-
-  local count = 0
-  while not vim.wait(1000, function()
-    return vim.fn.jobwait({ job_id }, 0)[1] == -1
-  end) do
-    vim.cmd [[normal! G]]
-    count = count + 1
-
-    if count == 10 then
-      break
-    end
-  end
-
-  vim.fn.win_gotoid(views.win_id)
+  -- jobstart attaches the terminal to the current buffer before it returns.
+  -- Polling for a running process would stall on commands that already exited.
+  vim.fn.jobstart(cmd, { term = true })
   vim.cmd [[startinsert]]
 
   return views.bufnr, views.win_id

@@ -3,19 +3,26 @@ local tbl = require "plenary.tbl"
 
 -- Index the content and decoration windows by the main buffer. Its leave/delete
 -- autocommand can then close every window belonging to that float.
-_AssociatedBufs = {}
-
-local clear_buf_on_leave = function(bufnr)
-  vim.cmd(
-    string.format(
-      "autocmd WinLeave,BufLeave,BufDelete <buffer=%s> ++once ++nested lua require('plenary.window.float').clear(%s)",
-      bufnr,
-      bufnr
-    )
-  )
-end
+local associated_bufs = {}
 
 local win_float = {}
+
+local function clear_buf_on_leave(bufnr)
+  vim.api.nvim_create_autocmd({ "WinLeave", "BufLeave", "BufDelete" }, {
+    buffer = bufnr,
+    once = true,
+    nested = true,
+    callback = function()
+      win_float.clear(bufnr)
+    end,
+  })
+end
+
+local function configure_window(win_id, options)
+  local win = vim.wo[win_id][0]
+  win.cursorcolumn = false
+  win.winblend = options.winblend
+end
 
 win_float.default_options = {
   winblend = 15,
@@ -51,10 +58,15 @@ function win_float.centered(options)
   local bufnr = options.bufnr or vim.api.nvim_create_buf(false, true)
   local win_id = vim.api.nvim_open_win(bufnr, true, win_opts)
 
-  vim.cmd "setlocal nocursorcolumn"
-  vim.api.nvim_win_set_option(win_id, "winblend", options.winblend)
+  configure_window(win_id, options)
 
-  vim.cmd(string.format("autocmd WinLeave <buffer> silent! execute 'bdelete! %s'", bufnr))
+  vim.api.nvim_create_autocmd("WinLeave", {
+    buffer = bufnr,
+    once = true,
+    callback = function()
+      vim.cmd.bdelete { args = { tostring(bufnr) }, bang = true, mods = { silent = true, emsg_silent = true } }
+    end,
+  })
 
   return {
     bufnr = bufnr,
@@ -68,7 +80,7 @@ function win_float.centered_with_top_win(top_text, options)
   table.insert(top_text, 1, string.rep("=", 80))
   table.insert(top_text, string.rep("=", 80))
 
-  local primary_win_opts = win_float.default_opts(nil, nil, options)
+  local primary_win_opts = win_float.default_opts(options)
   local minor_win_opts = vim.deepcopy(primary_win_opts)
 
   primary_win_opts.height = primary_win_opts.height - #top_text - 1
@@ -79,36 +91,19 @@ function win_float.centered_with_top_win(top_text, options)
   local minor_bufnr = vim.api.nvim_create_buf(false, true)
   local minor_win_id = vim.api.nvim_open_win(minor_bufnr, true, minor_win_opts)
 
-  vim.cmd "setlocal nocursorcolumn"
-  vim.api.nvim_win_set_option(minor_win_id, "winblend", options.winblend)
+  configure_window(minor_win_id, options)
 
   vim.api.nvim_buf_set_lines(minor_bufnr, 0, -1, false, top_text)
 
   local primary_bufnr = vim.api.nvim_create_buf(false, true)
   local primary_win_id = vim.api.nvim_open_win(primary_bufnr, true, primary_win_opts)
 
-  vim.cmd "setlocal nocursorcolumn"
-  vim.api.nvim_win_set_option(primary_win_id, "winblend", options.winblend)
-
-  -- vim.cmd(
-  --   string.format(
-  --     "autocmd WinLeave,BufDelete,BufLeave <buffer=%s> ++once ++nested silent! execute 'bdelete! %s'",
-  --     primary_buf,
-  --     minor_buf
-  --   )
-  -- )
-
-  -- vim.cmd(
-  --   string.format(
-  --     "autocmd WinLeave,BufDelete,BufLeave <buffer> ++once ++nested silent! execute 'bdelete! %s'",
-  --     primary_buf
-  --   )
-  -- )
+  configure_window(primary_win_id, options)
 
   local primary_border = Border:new(primary_bufnr, primary_win_id, primary_win_opts, {})
   local minor_border = Border:new(minor_bufnr, minor_win_id, minor_win_opts, {})
 
-  _AssociatedBufs[primary_bufnr] = {
+  associated_bufs[primary_bufnr] = {
     primary_win_id,
     minor_win_id,
     primary_border.win_id,
@@ -126,7 +121,7 @@ function win_float.centered_with_top_win(top_text, options)
   }
 end
 
---- Create window that takes up certain percentags of the current screen.
+--- Create window that takes up a percentage of the current screen.
 ---
 --- Works regardless of current buffers, tabs, splits, etc.
 --@param col_range number | Table:
@@ -141,7 +136,6 @@ function win_float.percentage_range_window(col_range, row_range, win_opts, borde
   win_opts = tbl.apply_defaults(win_opts, win_float.default_options)
 
   local default_win_opts = win_float.default_opts(win_opts)
-  default_win_opts.relative = "editor"
 
   local height_percentage, row_start_percentage
   if type(row_range) == "number" then
@@ -177,14 +171,12 @@ function win_float.percentage_range_window(col_range, row_range, win_opts, borde
 
   local bufnr = win_opts.bufnr or vim.api.nvim_create_buf(false, true)
   local win_id = vim.api.nvim_open_win(bufnr, true, default_win_opts)
-  vim.api.nvim_win_set_buf(win_id, bufnr)
 
-  vim.cmd "setlocal nocursorcolumn"
-  vim.api.nvim_win_set_option(win_id, "winblend", win_opts.winblend)
+  configure_window(win_id, win_opts)
 
   local border = Border:new(bufnr, win_id, default_win_opts, border_opts or {})
 
-  _AssociatedBufs[bufnr] = { win_id, border.win_id }
+  associated_bufs[bufnr] = { win_id, border.win_id }
 
   clear_buf_on_leave(bufnr)
 
@@ -198,17 +190,17 @@ function win_float.percentage_range_window(col_range, row_range, win_opts, borde
 end
 
 function win_float.clear(bufnr)
-  if _AssociatedBufs[bufnr] == nil then
+  if associated_bufs[bufnr] == nil then
     return
   end
 
-  for _, win_id in ipairs(_AssociatedBufs[bufnr]) do
+  for _, win_id in ipairs(associated_bufs[bufnr]) do
     if vim.api.nvim_win_is_valid(win_id) then
       vim.api.nvim_win_close(win_id, true)
     end
   end
 
-  _AssociatedBufs[bufnr] = nil
+  associated_bufs[bufnr] = nil
 end
 
 return win_float

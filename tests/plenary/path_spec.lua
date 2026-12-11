@@ -46,6 +46,13 @@ describe("Path", function()
     assert.are.same(Path:new("lua", "plenary"), Path:new("lua"):joinpath "plenary")
   end)
 
+  it("preserves the caller's path separator for repeated construction", function()
+    local parts = { "lua", "plenary", sep = "/" }
+    assert.are.equal("lua/plenary", Path:new(parts).filename)
+    assert.are.equal("/", parts.sep)
+    assert.are.equal("lua/plenary", Path:new(parts).filename)
+  end)
+
   it("can join paths with /", function()
     assert.are.same(Path:new("lua", "plenary"), Path:new "lua" / "plenary")
   end)
