@@ -1,8 +1,8 @@
 # plenary.nvim
 
 This maintenance fork provides compatibility fixes and new tools for Neovim
-plugins that depend on the `plenary.*` modules. It supports Neovim 0.8.3 and
-later. See [FORK.md](FORK.md) for the upstream base and test dependencies.
+plugins that depend on the `plenary.*` modules. It supports Neovim 0.12.x and
+0.13.x. See [FORK.md](FORK.md) for the upstream base and test dependencies.
 
 All the lua functions I don't want to write twice.
 

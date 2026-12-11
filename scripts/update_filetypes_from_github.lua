@@ -43,9 +43,9 @@ local Path = require('plenary.path')
 local curl = require('plenary.curl')
 
 local write_file = function(path, string)
-  local fd = assert(vim.loop.fs_open(path, "w", 438))
-  assert(vim.loop.fs_write(fd, string, 0))
-  assert(vim.loop.fs_close(fd))
+  local fd = assert(vim.uv.fs_open(path, "w", 438))
+  assert(vim.uv.fs_write(fd, string, 0))
+  assert(vim.uv.fs_close(fd))
 end
 
 if FORCE_DOWNLOAD or not Path:new("build/languages.yml"):exists() then

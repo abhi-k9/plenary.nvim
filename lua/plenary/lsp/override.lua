@@ -2,8 +2,7 @@ local vim = vim
 
 local M = {}
 
--- Older LSP clients expose a callback table keyed by method. Save the first
--- handler seen for each method so an override can delegate to it.
+-- Save the first handler seen for each method so an override can delegate to it.
 M._original_functions = {}
 
 --- Override an lsp method default callback
@@ -11,10 +10,10 @@ M._original_functions = {}
 --- @param new_function function
 function M.override(method, new_function)
   if M._original_functions[method] == nil then
-    M._original_functions[method] = vim.lsp.callbacks[method]
+    M._original_functions[method] = vim.lsp.handlers[method]
   end
 
-  vim.lsp.callbacks[method] = new_function
+  vim.lsp.handlers[method] = new_function
 end
 
 --- Get the original method callback
@@ -23,7 +22,7 @@ end
 --- @param method string
 function M.get_original_function(method)
   if M._original_functions[method] == nil then
-    M._original_functions[method] = vim.lsp.callbacks[method]
+    M._original_functions[method] = vim.lsp.handlers[method]
   end
 
   return M._original_functions[method]

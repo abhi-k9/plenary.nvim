@@ -3,7 +3,7 @@ local Job = require "plenary.job"
 
 local log = require "plenary.log"
 local win_float = require "plenary.window.float"
-local uv = vim.loop
+local uv = vim.uv
 
 local headless = require("plenary.nvim_meta").is_headless
 
