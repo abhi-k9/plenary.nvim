@@ -22,7 +22,7 @@ describe("Path", function()
   describe("absolute", function()
     it(".absolute()", function()
       local p = Path:new { "README.md", sep = "/" }
-      assert.are.same(p:absolute(), vim.fn.fnamemodify("README.md", ":p"))
+      assert.are.same(native(vim.fn.fnamemodify("README.md", ":p")), p:absolute())
     end)
 
     it("can determine absolute paths", function()
@@ -38,7 +38,7 @@ describe("Path", function()
 
     it("will normalize the path", function()
       local p = Path:new { "lua", "..", "README.md", sep = "/" }
-      assert.are.same(p:absolute(), vim.fn.fnamemodify("README.md", ":p"))
+      assert.are.same(native(vim.fn.fnamemodify("README.md", ":p")), p:absolute())
     end)
   end)
 
