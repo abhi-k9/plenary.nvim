@@ -1,7 +1,6 @@
 local a = require "plenary.async_lib.async"
 local await = a.await
 local async = a.async
-local co = coroutine
 local Deque = require("plenary.async_lib.structs").Deque
 local uv = vim.uv
 
@@ -112,15 +111,9 @@ Semaphore.__index = Semaphore
 ---@param initial_permits number: the number of permits that it can give out
 ---@return Semaphore
 function Semaphore.new(initial_permits)
-  vim.validate {
-    initial_permits = {
-      initial_permits,
-      function(n)
-        return n > 0
-      end,
-      "number greater than 0",
-    },
-  }
+  vim.validate("initial_permits", initial_permits, function(n)
+    return type(n) == "number" and n > 0
+  end, "number greater than 0")
 
   return setmetatable({ permits = initial_permits, handles = {} }, Semaphore)
 end
@@ -143,8 +136,8 @@ Semaphore.acquire = a.wrap(function(self, callback)
 
     if self.permits > 0 and #self.handles > 0 then
       self.permits = self.permits - 1
-      local callback = table.remove(self.handles)
-      callback(self_permit)
+      local next_waiter = table.remove(self.handles)
+      next_waiter(self_permit)
     end
   end
 
@@ -288,7 +281,7 @@ end)
 M.protected = async(function(future)
   local tx, rx = M.channel.oneshot()
 
-  stat, ret = pcall(future, tx)
+  local stat, ret = pcall(future, tx)
 
   if stat == true then
     return stat, await(rx())
@@ -305,8 +298,8 @@ M.block_on = function(future, timeout)
   future = M.protected(future)
 
   local stat, ret
-  a.run(future, function(_stat, ...)
-    stat = _stat
+  a.run(future, function(ok, ...)
+    stat = ok
     ret = { ... }
   end)
 

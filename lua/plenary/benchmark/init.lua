@@ -87,34 +87,31 @@ end
 ---@class benchmark_run_opts
 ---@field warmup number @number of initial runs before starting to track time.
 ---@field runs number @number of runs to make
----@field fun table<array<string, function>> @functions to execute
+---@field fun [string, function][] List of {name, function} pairs to time
 
 ---Benchmark a function
 ---@param name string @benchmark name
 ---@param opts benchmark_run_opts
 local bench = function(name, opts)
-  vim.validate {
-    opts = { opts, "table" },
-    fun = { opts.fun, "table" },
-  }
-  opts.warmup = vim.F.if_nil(opts.warmup, 3)
-  opts.runs = vim.F.if_nil(opts.runs, 5)
+  vim.validate("opts", opts, "table")
+  vim.validate("fun", opts.fun, "table")
+  local warmup = opts.warmup or 3
+  local runs = opts.runs or 5
 
-  opts.fun = type(opts.fun) == "function" and { opts.fun } or opts.fun
   local output = { string.format("Benchmark Group: '%s' -----------------------\n", name) }
   local res = {}
   for i, fun in ipairs(opts.fun) do
     res[i] = { name = fun[1], results = {} }
-    for _ = 1, opts.warmup do
+    for _ = 1, warmup do
       fun[2]()
     end
-    for j = 1, opts.runs do
+    for j = 1, runs do
       local start = vim.uv.hrtime()
       fun[2]()
       res[i].results[j] = vim.uv.hrtime() - start
     end
     res[i].stats = get_stats(res[i].results)
-    table.insert(output, get_output(i, res[i], opts.runs))
+    table.insert(output, get_output(i, res[i], runs))
   end
 
   print(string.format("%s\n%s", table.concat(output, ""), get_summary(res)))

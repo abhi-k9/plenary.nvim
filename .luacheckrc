@@ -14,9 +14,6 @@ ignore = {
 
 globals = {
   "_",
-  "_PlenaryLeafTable",
-  "_PlenaryBustedOldAssert",
-  "_AssociatedBufs",
 }
 
 -- Global objects defined by the C code
@@ -27,7 +24,6 @@ read_globals = {
 exclude_files = {
   "lua/plenary/profile/lua_profiler.lua",
   "lua/plenary/profile/memory_profiler.lua",
-  "lua/plenary/async_lib/*.lua",
 }
 
 files = {
@@ -42,6 +38,12 @@ files = {
       "assert",
       "print",
     },
+  },
+  ["lua/plenary/async_lib/init.lua"] = {
+    globals = { "a", "async", "await", "await_all" },
+  },
+  ["lua/plenary/async_lib/tests.lua"] = {
+    read_globals = { "describe", "it" },
   },
   ["lua/plenary/async/init.lua"] = {
     globals = {

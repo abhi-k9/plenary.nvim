@@ -3,17 +3,9 @@
 --- Goal: Create objects that are extremely similar to Python's `Path` Objects.
 --- Reference: https://docs.python.org/3/library/pathlib.html
 
-local bit = require "plenary.bit"
 local uv = vim.uv
 
 local F = require "plenary.functional"
-
-local S_IF = {
-  -- S_IFDIR  = 0o040000  # directory
-  DIR = 0x4000,
-  -- S_IFREG  = 0o100000  # regular file
-  REG = 0x8000,
-}
 
 local path = {}
 path.home = uv.os_homedir()
@@ -44,11 +36,9 @@ path.root = (function()
   end
 end)()
 
-path.S_IF = S_IF
-
-local band = function(reg, value)
-  return bit.band(reg, value) == reg
-end
+-- Retain the exported mode constants for callers. Internally libuv already
+-- reports the file type, including on platforms with different mode bits.
+path.S_IF = { DIR = 0x4000, REG = 0x8000 }
 
 local concat_paths = function(...)
   return table.concat({ ... }, path.sep)
@@ -157,12 +147,6 @@ local clean = function(pathname)
   return pathname
 end
 
--- S_IFCHR  = 0o020000  # character device
--- S_IFBLK  = 0o060000  # block device
--- S_IFIFO  = 0o010000  # fifo (named pipe)
--- S_IFLNK  = 0o120000  # symbolic link
--- S_IFSOCK = 0o140000  # socket file
-
 ---@class Path
 local Path = {
   path = path,
@@ -197,9 +181,6 @@ Path.__index = function(t, k)
   end
 end
 
--- TODO: Could use this to not have to call new... not sure
--- Path.__call = Path:new
-
 Path.__div = function(self, other)
   assert(Path.is_path(self))
   assert(Path.is_path(other) or type(other) == "string")
@@ -211,7 +192,6 @@ Path.__tostring = function(self)
   return clean(self.filename)
 end
 
--- TODO: See where we concat the table, and maybe we could make this work.
 Path.__concat = function(self, other)
   return self.filename .. other
 end
@@ -225,7 +205,6 @@ function Path:new(...)
 
   if type(self) == "string" then
     table.insert(args, 1, self)
-    self = Path -- luacheck: ignore
   end
 
   local path_input
@@ -240,17 +219,10 @@ function Path:new(...)
     return path_input
   end
 
-  -- TODO: Should probably remove and dumb stuff like double seps, periods in the middle, etc.
   local sep = path.sep
-  if type(path_input) == "table" then
-    sep = path_input.sep or path.sep
-    path_input.sep = nil
-  end
-
   local path_string
   if type(path_input) == "table" then
-    -- TODO: It's possible this could be done more elegantly with __concat
-    --       But I'm unsure of what we'd do to make that happen
+    sep = path_input.sep or path.sep
     local path_objs = {}
     for _, v in ipairs(path_input) do
       if Path.is_path(v) then
@@ -285,10 +257,6 @@ end
 function Path:_stat()
   -- Stat each time so exists() and the type checks see later filesystem changes.
   return uv.fs_stat(self:_fs_filename()) or {}
-end
-
-function Path:_st_mode()
-  return self:_stat().mode or 0
 end
 
 function Path:joinpath(...)
@@ -505,10 +473,9 @@ function Path:mkdir(opts)
             joined = dir
           end
           local stat = uv.fs_stat(joined) or {}
-          local file_mode = stat.mode or 0
-          if band(S_IF.REG, file_mode) then
+          if stat.type == "file" then
             error(string.format("%s is a regular file so we can't mkdir it", joined))
-          elseif band(S_IF.DIR, file_mode) then
+          elseif stat.type == "directory" then
             processed = joined
           else
             if uv.fs_mkdir(joined, mode) then
@@ -691,10 +658,7 @@ end
 
 -- Path:is_* {{{
 function Path:is_dir()
-  -- TODO: I wonder when this would be better, if ever.
-  -- return self:_stat().type == 'directory'
-
-  return band(S_IF.DIR, self:_st_mode())
+  return self:_stat().type == "directory"
 end
 
 function Path:is_absolute()
@@ -736,14 +700,13 @@ function Path:is_file()
   return self:_stat().type == "file" and true or nil
 end
 
--- TODO:
---  Maybe I can use libuv for this?
+-- Legacy no-ops. Each read or write manages its own file descriptor.
 function Path:open() end
 
 function Path:close() end
 
 function Path:write(txt, flag, mode)
-  assert(flag, [[Path:write_text requires a flag! For example: 'w' or 'a']])
+  assert(flag, [[Path:write requires a flag! For example: 'w' or 'a']])
 
   mode = mode or 438
 
@@ -752,12 +715,10 @@ function Path:write(txt, flag, mode)
   assert(uv.fs_close(fd))
 end
 
--- TODO: Asyncify this and use vim.wait in the meantime.
---  This will allow other events to happen while we're waiting!
 function Path:_read()
   self = check_self(self)
 
-  local fd = assert(uv.fs_open(self:_fs_filename(), "r", 438)) -- for some reason test won't pass with absolute
+  local fd = assert(uv.fs_open(self:_fs_filename(), "r", 438))
   local stat = assert(uv.fs_fstat(fd))
   local data = assert(uv.fs_read(fd, stat.size, 0))
   assert(uv.fs_close(fd))

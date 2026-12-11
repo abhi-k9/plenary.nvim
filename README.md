@@ -352,10 +352,6 @@ $ export DEBUG_PLENARY=true
 
 This will enable debugging for the plugin.
 
-### plenary.neorocks
-
-DELETED: Please use packer.nvim or other lua-rocks wrapper instead. This no longer exists.
-
 ### FAQ
 
 1. Error: Too many open files

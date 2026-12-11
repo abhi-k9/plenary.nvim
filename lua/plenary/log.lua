@@ -9,10 +9,7 @@
 
 local Path = require "plenary.path"
 
-local p_debug = vim.fn.getenv "DEBUG_PLENARY"
-if p_debug == vim.NIL then
-  p_debug = false
-end
+local p_debug = vim.env.DEBUG_PLENARY
 
 -- User configuration section
 local default_config = {
@@ -23,7 +20,7 @@ local default_config = {
   -- values: 'sync','async',false
   use_console = "async",
 
-  -- Should highlighting be used in console (using echohl).
+  -- Apply each level's highlight group to console messages.
   highlights = true,
 
   -- Should write to a file.
@@ -79,10 +76,10 @@ local unpack = unpack or table.unpack
 log.new = function(config, standalone)
   config = vim.tbl_deep_extend("force", default_config, config)
 
-  local outfile = vim.F.if_nil(
-    config.outfile,
-    Path:new(vim.api.nvim_call_function("stdpath", { "log" }), config.plugin .. ".log").filename
-  )
+  local outfile = config.outfile
+  if outfile == nil then
+    outfile = Path:new(vim.fn.stdpath "log", config.plugin .. ".log").filename
+  end
 
   local obj
   if standalone then
@@ -138,22 +135,10 @@ log.new = function(config, standalone)
       local log_to_console = function()
         local console_string = config.fmt_msg(true, level_config.name, src_path, src_line, msg)
 
-        if config.highlights and level_config.hl then
-          vim.cmd(string.format("echohl %s", level_config.hl))
-        end
-
-        local split_console = vim.split(console_string, "\n")
-        for _, v in ipairs(split_console) do
-          local formatted_msg = string.format("[%s] %s", config.plugin, vim.fn.escape(v, [["\]]))
-
-          local ok = pcall(vim.cmd, string.format([[echom "%s"]], formatted_msg))
-          if not ok then
-            vim.api.nvim_out_write(msg .. "\n")
-          end
-        end
-
-        if config.highlights and level_config.hl then
-          vim.cmd "echohl NONE"
+        local hl = config.highlights and level_config.hl or nil
+        for _, line in ipairs(vim.split(console_string, "\n")) do
+          local formatted_msg = string.format("[%s] %s", config.plugin, line)
+          vim.api.nvim_echo({ { formatted_msg, hl } }, true, {})
         end
       end
       if config.use_console == "sync" and not vim.in_fast_event() then

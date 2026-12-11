@@ -2,15 +2,11 @@ local dirname = function(p)
   return vim.fn.fnamemodify(p, ":h")
 end
 
-local function get_trace(element, level, msg)
-  local function trimTrace(info)
-    local index = info.traceback:find "\n%s*%[C]"
-    info.traceback = info.traceback:sub(1, index)
-    return info
-  end
-  level = level or 3
-
-  local thisdir = dirname(debug.getinfo(1, "Sl").source, ":h")
+-- Skip this helper, the xpcall error handler, and assertion library frames
+-- so the traceback starts at the failing spec.
+local function get_trace()
+  local level = 3
+  local thisdir = dirname(debug.getinfo(1, "Sl").source)
   local info = debug.getinfo(level, "Sl")
   while
     info
@@ -24,13 +20,8 @@ local function get_trace(element, level, msg)
     info = debug.getinfo(level, "Sl")
   end
 
-  info = info or {}
-  info.traceback = debug.traceback("", level)
-  info.message = tostring(msg)
-
-  -- local file = busted.getFile(element)
-  local file = false
-  return file and file.getTrace(file.name, info) or trimTrace(info)
+  local trace = debug.traceback("", level)
+  return trace:sub(1, trace:find "\n%s*%[C]" or #trace)
 end
 
 local is_headless = require("plenary.nvim_meta").is_headless
@@ -79,10 +70,7 @@ local call_inner = function(desc, func)
   local desc_stack = add_description(desc)
   add_new_each()
   local ok, msg = xpcall(func, function(msg)
-    -- debug.traceback
-    -- return vim.inspect(get_trace(nil, 3, msg))
-    local trace = get_trace(nil, 3, msg)
-    return trace.message .. "\n" .. trace.traceback
+    return tostring(msg) .. "\n" .. get_trace()
   end)
   clear_last_each()
   pop_description()
@@ -193,9 +181,6 @@ mod.it = function(desc, func)
     msg = nil,
   }
 
-  -- TODO: We should figure out how to determine whether
-  -- and assert failed or whether it was an error...
-
   local to_insert
   if not ok then
     to_insert = results.fail
@@ -220,8 +205,6 @@ mod.pending = function(desc)
   table.insert(results.pending, { descriptions = curr_stack })
   print(PENDING, "||", table.concat(curr_stack, " "))
 end
-
-_PlenaryBustedOldAssert = _PlenaryBustedOldAssert or assert
 
 describe = mod.describe
 it = mod.it

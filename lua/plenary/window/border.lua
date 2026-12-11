@@ -61,7 +61,6 @@ function Border._create_lines(content_win_id, content_win_options, border_win_op
   local content_height = vim.api.nvim_win_get_height(content_win_id)
   local content_width = vim.api.nvim_win_get_width(content_win_id)
 
-  -- TODO: Handle border width, which I haven't right here.
   local thickness = border_win_options.border_thickness
 
   local top_enabled = thickness.top == 1
@@ -75,9 +74,8 @@ function Border._create_lines(content_win_id, content_win_options, border_win_op
   local border_lines = {}
   local ranges = {}
 
-  -- border_win_options.title should have be a list with entries of the
-  -- form: { pos = foo, text = bar }.
-  -- pos can take values in { "NW", "N", "NE", "SW", "S", "SE" }
+  -- A string is centered on the top border. Lists specify {pos, text}
+  -- with a position of NW, N, NE, SW, S, or SE.
   local titles = type(border_win_options.title) == "string" and { { pos = "N", text = border_win_options.title } }
     or border_win_options.title
     or {}
@@ -165,11 +163,14 @@ function Border._create_lines(content_win_id, content_win_options, border_win_op
   return border_lines, ranges
 end
 
-local set_title_highlights = function(bufnr, ranges, hl)
-  -- Check if both `hl` and `ranges` are provided, and `ranges` is not the empty table.
-  if hl and ranges and next(ranges) then
-    for _, r in pairs(ranges) do
-      vim.api.nvim_buf_add_highlight(bufnr, -1, hl, r[1], r[2], r[3])
+local title_ns = vim.api.nvim_create_namespace "plenary.window.border"
+
+local function set_title_highlights(bufnr, ranges, hl)
+  -- Moving or renaming a title replaces its byte ranges in the same buffer.
+  vim.api.nvim_buf_clear_namespace(bufnr, title_ns, 0, -1)
+  if hl then
+    for _, r in ipairs(ranges) do
+      vim.api.nvim_buf_set_extmark(bufnr, title_ns, r[1], r[2], { end_col = r[3], hl_group = hl })
     end
   end
 end
@@ -198,9 +199,9 @@ end
 -- (generally used in conjunction with `move` or `new`)
 function Border:__align_calc_config(content_win_options, border_win_options)
   border_win_options = vim.tbl_deep_extend("keep", border_win_options, {
-    border_thickness = Border._default_thickness,
+    -- Clipping a border at the screen edge changes only this window's thickness.
+    border_thickness = vim.deepcopy(Border._default_thickness),
 
-    -- Border options, could be passed as a list?
     topleft = "╔",
     topright = "╗",
     top = "═",
@@ -217,7 +218,7 @@ function Border:__align_calc_config(content_win_options, border_win_options)
   -- Update border characters and title_ranges
   self.contents, self.title_ranges = Border._create_lines(self.content_win_id, content_win_options, border_win_options)
 
-  vim.api.nvim_buf_set_option(self.bufnr, "modifiable", true)
+  vim.bo[self.bufnr].modifiable = true
   vim.api.nvim_buf_set_lines(self.bufnr, 0, -1, false, self.contents)
 
   local thickness = border_win_options.border_thickness
@@ -231,7 +232,7 @@ function Border:__align_calc_config(content_win_options, border_win_options)
     height = content_win_options.height + thickness.top + thickness.bot,
     zindex = content_win_options.zindex or 50,
     noautocmd = content_win_options.noautocmd,
-    focusable = vim.F.if_nil(border_win_options.focusable, false),
+    focusable = border_win_options.focusable or false,
     border = "none",
   }
 
@@ -258,34 +259,38 @@ function Border:new(content_bufnr, content_win_id, content_win_options, border_w
 
   obj.bufnr = vim.api.nvim_create_buf(false, true)
   assert(obj.bufnr, "Failed to create border buffer")
-  vim.api.nvim_buf_set_option(obj.bufnr, "bufhidden", "wipe")
+  vim.bo[obj.bufnr].bufhidden = "wipe"
 
   -- Create a border window and buffer, with border characters around the edge
   local nvim_win_config = Border.__align_calc_config(obj, content_win_options, border_win_options)
   obj.win_id = vim.api.nvim_open_win(obj.bufnr, false, nvim_win_config)
 
   if border_win_options.highlight then
-    vim.api.nvim_win_set_option(obj.win_id, "winhl", border_win_options.highlight)
+    vim.wo[obj.win_id][0].winhl = border_win_options.highlight
   end
 
   set_title_highlights(obj.bufnr, obj.title_ranges, obj._border_win_options.titlehighlight)
 
-  vim.cmd(
-    string.format(
-      "autocmd BufDelete <buffer=%s> ++nested ++once :lua require('plenary.window').close_related_win(%s, %s)",
-      content_bufnr,
-      content_win_id,
-      obj.win_id
-    )
-  )
-
-  vim.cmd(
-    string.format(
-      "autocmd WinClosed <buffer=%s> ++nested ++once :lua require('plenary.window').try_close(%s, true)",
-      content_bufnr,
-      obj.win_id
-    )
-  )
+  -- A buffer can be displayed in multiple windows. Only the matching
+  -- content window owns this border.
+  local window = require "plenary.window"
+  local on_delete = vim.api.nvim_create_autocmd("BufDelete", {
+    buffer = content_bufnr,
+    once = true,
+    nested = true,
+    callback = function()
+      window.close_related_win(content_win_id, obj.win_id)
+    end,
+  })
+  vim.api.nvim_create_autocmd("WinClosed", {
+    pattern = tostring(content_win_id),
+    once = true,
+    nested = true,
+    callback = function()
+      pcall(vim.api.nvim_del_autocmd, on_delete)
+      window.try_close(obj.win_id)
+    end,
+  })
 
   setmetatable(obj, Border)
 

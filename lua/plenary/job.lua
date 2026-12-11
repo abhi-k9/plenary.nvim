@@ -346,12 +346,6 @@ local on_output = function(self, result_key, cb)
           end
 
           if found_newline then
-            if not result_line then
-              return vim.api.nvim_err_writeln(
-                "Broken data thing due to: " .. tostring(result_line) .. " " .. tostring(data)
-              )
-            end
-
             if self.enable_recording then
               self[result_key][result_index] = result_line
             end
@@ -517,7 +511,7 @@ function Job:wait(timeout, wait_interval, should_redraw)
   if self.handle == nil then
     local msg = vim.inspect(self)
     vim.schedule(function()
-      vim.api.nvim_err_writeln(msg)
+      vim.api.nvim_echo({ { msg } }, true, { err = true })
     end)
 
     return
@@ -554,7 +548,7 @@ function Job:co_wait(wait_time)
   wait_time = wait_time or 5
 
   if self.handle == nil then
-    vim.api.nvim_err_writeln(vim.inspect(self))
+    vim.api.nvim_echo({ { vim.inspect(self) } }, true, { err = true })
     return
   end
 

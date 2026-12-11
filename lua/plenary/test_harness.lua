@@ -92,17 +92,12 @@ local function test_paths(paths, opts)
     res.job_id = vim.api.nvim_open_term(res.bufnr, {})
     vim.api.nvim_buf_set_keymap(res.bufnr, "n", "q", ":q<CR>", {})
 
-    vim.api.nvim_win_set_option(res.win_id, "winhl", "Normal:Normal")
-    vim.api.nvim_win_set_option(res.win_id, "conceallevel", 3)
-    vim.api.nvim_win_set_option(res.win_id, "concealcursor", "n")
-
-    if res.border_win_id then
-      vim.api.nvim_win_set_option(res.border_win_id, "winhl", "Normal:Normal")
-    end
-
-    if res.bufnr then
-      vim.api.nvim_buf_set_option(res.bufnr, "filetype", "PlenaryTestPopup")
-    end
+    local win = vim.wo[res.win_id][0]
+    win.winhl = "Normal:Normal"
+    win.conceallevel = 3
+    win.concealcursor = "n"
+    vim.wo[res.border_win_id][0].winhl = "Normal:Normal"
+    vim.bo[res.bufnr].filetype = "PlenaryTestPopup"
     vim.cmd "mode"
   end
 
@@ -355,32 +350,6 @@ function harness._find_files_to_run(directory)
   -- the order of suites in a combined report reproducible.
   table.sort(files)
   return vim.tbl_map(Path.new, files)
-end
-
-function harness._run_path(test_type, directory)
-  local paths, err = harness._find_files_to_run(directory)
-  assert(paths, err)
-
-  local bufnr = 0
-  local win_id = 0
-
-  for _, p in pairs(paths) do
-    print " "
-    print("Loading Tests For: ", p:absolute(), "\n")
-
-    local ok, _ = pcall(function()
-      dofile(p:absolute())
-    end)
-
-    if not ok then
-      print "Failed to load file"
-    end
-  end
-
-  harness:run(test_type, bufnr, win_id)
-  vim.cmd "qa!"
-
-  return paths
 end
 
 return harness
