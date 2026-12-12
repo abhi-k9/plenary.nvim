@@ -1,3 +1,4 @@
+local once = require "plenary.async._once"
 local co = coroutine
 local vararg = require "plenary.vararg"
 local errors = require "plenary.errors"
@@ -7,11 +8,11 @@ local f = require "plenary.functional"
 local M = {}
 
 local function is_callable(fn)
-  return type(fn) == "function" or (type(fn) == "table" and type(getmetatable(fn)["__call"]) == "function")
+  return type(fn) == "function" or (type(fn) == "table" and type((getmetatable(fn) or {}).__call) == "function")
 end
 
 -- A completed coroutine returns its values after the resume status. A suspended
--- one yields the callback-style function, its arity, and the arguments so far.
+-- one yields the callback-style function, its arity, and its arguments.
 -- Insert step in the callback slot so its arguments become the next resume values.
 local function callback_or_next(step, thread, callback, ...)
   local stat = f.first(...)
@@ -73,16 +74,28 @@ do
 end
 
 ---Creates an async function with a callback style function.
+---@param repeating? boolean Resume on the first event only
 ---@param func function: A callback style function to be converted. The last argument must be the callback.
 ---@param argc number: Position of the callback in func, counting from 1.
 ---@return function: Returns an async function
-M.wrap = function(func, argc)
+M.wrap = function(func, argc, repeating)
   if not is_callable(func) then
     traceback_error("type error :: expected func, got " .. type(func))
   end
 
   if type(argc) ~= "number" then
     traceback_error("type error :: expected number, got " .. type(argc))
+  end
+
+  -- Only the coroutine path consumes one event. Callers passing an
+  -- explicit callback directly to a subscription still receive every event.
+  local awaitable = func
+  if repeating then
+    awaitable = function(...)
+      local args = { ... }
+      args[argc] = once(args[argc])
+      return func(unpack(args, 1, argc))
+    end
   end
 
   local function leaf(...)
@@ -93,7 +106,7 @@ M.wrap = function(func, argc)
     if nargs == argc then
       return func(...)
     else
-      return co.yield(func, argc, ...)
+      return co.yield(awaitable, argc, ...)
     end
   end
 

@@ -4,8 +4,8 @@ local uv = vim.uv
 -- function implements its own calling convention. Build separate wrappers.
 return function(wrap)
   local methods = {}
-  local function add(name, argc)
-    local success, method = pcall(wrap, uv[name], argc)
+  local function add(name, argc, repeating)
+    local success, method = pcall(wrap, uv[name], argc, repeating)
     if not success then
       error("Failed to wrap " .. name .. ": " .. tostring(method))
     end
@@ -49,7 +49,8 @@ return function(wrap)
 
   -- stream
   add("shutdown", 2)
-  add("listen", 3)
+  -- Awaiting a subscription consumes the first event. An explicit callback receives every event.
+  add("listen", 3, true)
   -- read_start can invoke its callback repeatedly, so it cannot be awaited once.
   add("write", 3)
   add("write2", 4)
@@ -62,7 +63,7 @@ return function(wrap)
 
   -- udp
   add("udp_send", 5)
-  add("udp_recv_start", 2)
+  add("udp_recv_start", 2, true)
 
   -- dns
   add("getaddrinfo", 4)

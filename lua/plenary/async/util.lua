@@ -1,3 +1,4 @@
+local once = require "plenary.async._once"
 local a = require "plenary.async.async"
 local vararg = require "plenary.vararg"
 local control = require "plenary.async.control"
@@ -128,7 +129,7 @@ function M.apcall(async_fn, ...)
   local nargs = a.get_leaf_function_argc(async_fn)
   if nargs then
     local tx, rx = channel.oneshot()
-    local stat, ret = pcall(async_fn, vararg.rotate(nargs, tx, ...))
+    local stat, ret = pcall(async_fn, vararg.rotate(nargs, once(tx), ...))
     if not stat then
       return stat, ret
     else
