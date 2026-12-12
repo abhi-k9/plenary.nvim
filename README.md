@@ -4,7 +4,8 @@ This maintenance fork provides compatibility fixes and new tools for Neovim
 plugins that depend on the `plenary.*` modules. It supports Neovim 0.12.x and
 0.13.x. See [FORK.md](FORK.md) for the upstream base and test dependencies.
 
-All the lua functions I don't want to write twice.
+See the [compatibility policy and migration notes](FORK.md#compatibility-and-deprecation-policy)
+for changes to process IDs, asynchronous file errors and test isolation.
 
 > plenary:
 >
@@ -43,6 +44,7 @@ path of the current directory:
 - [plenary.async](#plenaryasync)
 - [plenary.async_lib](#plenaryasync_lib)
 - [plenary.job](#plenaryjob)
+- [plenary.log](#plenarylog)
 - [plenary.curl](#plenarycurl)
 - [plenary.path](#plenarypath)
 - [plenary.scandir](#plenaryscandir)
@@ -77,6 +79,11 @@ async.run(function()
 end)
 ```
 
+A coroutine awaiting `async.uv.listen` or `async.uv.udp_recv_start` receives
+only the first event. Pass an explicit callback as the last argument for
+repeated events. Stop or close the handle when finished. For requests to
+multiple language servers, use `async.lsp.buf_request_all` to collect replies.
+
 #### Plugins using this
 
 - [telescope.nvim](https://github.com/nvim-telescope/telescope.nvim)
@@ -86,12 +93,16 @@ end)
 
 ### plenary.async_lib
 
-Please use `plenary.async` instead. This was version 1 and is just here for compatibility reasons.
+Existing plugins can keep using this future-based API. New plugins should use
+`plenary.async`, where calling a wrapped function inside a coroutine waits for
+its result without an explicit `await`.
 
 ### plenary.async.control.channel.oneshot
 
 Use a oneshot channel to pass one result from a callback to a coroutine.
-The receiver can start waiting before the sender has a value.
+The receiver can start waiting before the sender has a value. Each endpoint
+can be used once. A second receiver raises an error even while the first waits.
+The channel preserves the count and order of values, including trailing nils.
 
 ```lua
 local async = require("plenary.async")
@@ -107,7 +118,8 @@ vim.defer_fn(function() send("ready") end, 10)
 
 Multiple producers can send to the same channel. A single consumer calls
 `recv()` inside a coroutine to read messages in send order. An empty channel
-waits for the next send, so the consumer needs to know when to stop.
+waits for the next send, so the consumer needs to know when to stop. Use
+`receiver.last()` to consume the backlog and return only the newest tuple.
 
 ```lua
 local async = require("plenary.async")
@@ -146,9 +158,36 @@ code. Use `job:start()` to keep the editor responsive. Set
 `on_exit(job, code, signal)` to act on completion. Wrap callbacks that use
 main-loop-only editor APIs in `vim.schedule_wrap`.
 
+Use `job:pid()` or `job.process_id` for the numeric ID after spawning.
+Migrate any numeric reads of `job.pid` to one of these forms.
+
+| Option | Behavior |
+| --- | --- |
+| `enable_recording = false` | Deliver callbacks without retaining output lines. |
+| `enable_handlers = false` | Discard both output streams. Recording must also be off, which is the default in this mode. |
+| `maximum_results = n` | Record and deliver up to n lines **per stream**. The child can finish writing excess output without blocking. |
+| `writer` | Supply a string, a list of newline-terminated input lines, a pipe, or another Job. An empty list sends EOF immediately. |
+
+A synchronous wait that exceeds its timeout raises an error. If a process
+must also stop, cancel it and wait for its exit callback.
 Call `job:cancel()` to send SIGTERM to a running process. Pass a signal name or
 number to use a different signal. It returns true when the signal is sent.
 The regular `on_exit(job, code, signal)` callback runs once the child exits.
+
+### plenary.log
+
+A logger can write to a file, the console and the quickfix list. By default,
+files go to `stdpath("log")` with the plugin name and a `.log` suffix.
+
+```lua
+local log = require("plenary.log").new({ plugin = "example", level = "info" })
+log.info("Started")
+log.lazy_debug(function() return vim.inspect(vim.api.nvim_list_bufs()) end)
+log.file_info("Saved to the log only")
+```
+
+The lazy function runs only when its level is enabled. A file-only call
+respects `use_file` and leaves later console and quickfix settings intact.
 
 ### plenary.curl
 
@@ -168,6 +207,12 @@ to start the request asynchronously and receive the result later. In that
 mode the call returns a running Job. Use `on_error = function(err) ... end`
 to handle transfer failures and read the diagnostic from `err.message`.
 
+For HTTP basic authentication, `auth` accepts a literal `"user:password"`
+string, a two-element `{ user, password }` list, or a single-entry map.
+Keep secrets out of logs and source files. Prefer the default temporary
+header file. An explicit `dump = { "-D", path }` is also temporary and
+Plenary deletes that file when the transfer finishes.
+
 ### plenary.path
 
 Use a `Path` to join components with the platform's path separator. Building
@@ -182,9 +227,40 @@ if help_file:is_file() then
 end
 ```
 
+### File operations and errors
+
+| Call | Contract |
+| --- | --- |
+| `p:read()` and `p:write(text, "w")` | Synchronous operations raise on I/O failures. Use `pcall` where the caller can recover. |
+| `p:read(callback)` | The callback receives the data or `nil, err` after cleanup. On platforms that open directories, a non-file descriptor yields an empty string. |
+| `p:head(n)`, `p:tail(n)` | Read up to n lines, default 10, omitting one final line feed. A missing last newline preserves the final byte. |
+| `p:readbyterange(offset, length)` | Read at most length bytes. Negative offsets count from the end. Range and line queries return nil for missing files and directories. |
+| `p:rename { new_name = name }` | Move the entry. Invalid names and existing destinations raise. A failed filesystem operation returns `nil, err` and preserves the original Path. |
+| `p:copy { destination = dest, recursive = true }` | Return results keyed by destination Path. Subdirectories contain nested results. Use `override = false` to skip existing files. |
+| `p:rm { recursive = true }` | Remove the named tree. Symlinks, including a link at the root, are unlinked as leaves. A filesystem failure returns `nil, err` and may leave a partially removed tree. |
+
+A relative path's `absolute()` can resolve a symlink to its target. Use
+the original Path for removal or rename so the operation acts on the link.
+The async callback can run during a fast event. To use editor APIs, schedule
+the callback on the main loop.
+
+```lua
+local Path = require("plenary.path")
+Path:new("README.md"):read(vim.schedule_wrap(function(data, err)
+  if err then
+    vim.notify(err, vim.log.levels.ERROR)
+    return
+  end
+  vim.notify(("Read %d bytes"):format(#data))
+end))
+```
+
 ### plenary.scandir
 
-`plenary.scandir` is fast recursive file operations. It is similar to unix `find` or `fd` in that it can do recursive scans over a given directory, or a set of directories.
+Pass one root or a list of roots to scan directories in breadth-first order.
+`respect_gitignore = true` uses a subset of patterns from each root's
+`.gitignore`. The scanner skips ignored subtrees when no negated pattern
+can bring a descendant back. Search filters apply to individual results.
 
 Both `scan_dir` and `scan_dir_async` accept depth, hidden-file, and search
 filters. The async scanner calls `on_exit(results, cancelled)` once when it
@@ -313,17 +389,16 @@ inferno-flamegraph profile.log > flame.svg
 ```
 The resulting interactive SVG file can be viewed in any browser.
 
-Status: WIP
-
 ### plenary.popup
 
-See [popup documentation](./POPUP.md) for both progress tracking and implemented APIs.
+Use `popup.create` to show text or an existing buffer. The [popup guide](POPUP.md)
+covers selection, temporary messages, positioning and border options.
 
 ### plenary.window
 
-Window helper functions to wrap some of the more difficult cases. Particularly for floating windows.
-
-Status: WIP
+Use `require("plenary.window.float").centered()` for a centered scratch
+window. It returns a table containing `win_id` and `bufnr`. The window's
+leave handler deletes the buffer when focus moves away.
 
 ### plenary.collections
 
@@ -339,8 +414,6 @@ for i, v in myList:iter() do
 end
 
 ```
-
-Status: WIP
 
 ### Troubleshooting
 

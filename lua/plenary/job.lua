@@ -1,6 +1,6 @@
 local vim = vim
 local uv = vim.uv
-local compat = require "plenary.compat"
+local streams = require "plenary.job._streams"
 
 local F = require "plenary.functional"
 
@@ -15,10 +15,11 @@ local F = require "plenary.functional"
 ---@field enable_handlers? boolean If set to false, disables all callbacks associated with output (default: true)
 ---@field enable_recording? boolean
 ---@field on_start? fun()
----@field on_stdout? fun(error: string, data: string, self?: Job)
----@field on_stderr? fun(error: string, data: string, self?: Job)
+---@field on_stdout? fun(error: string?, data: string, self: Job)
+---@field on_stderr? fun(error: string?, data: string, self: Job)
 ---@field on_exit? fun(self: Job, code: number, signal: number)
----@field maximum_results? number Stop processing results after this number
+---@field maximum_results? integer Maximum delivered and recorded lines per output stream
+---@field process_id? integer OS process ID after start
 ---@field writer? Job|table|string Job that writes to stdin of this job.
 local Job = {}
 Job.__index = Job
@@ -37,33 +38,28 @@ local function close_safely(j, key)
   end
 end
 
-local start_shutdown_check = function(child, options, code, signal)
-  uv.check_start(child._shutdown_check, function()
-    -- Process exit can arrive before the last output. Let the readers drain
-    -- their pipes before on_exit inspects the recorded lines.
-    if not child:_pipes_are_closed(options) then
-      return
+-- The exit notification and EOF on each pipe may arrive in any order.
+-- Tie them to one run so callbacks from an old process cannot finish a restart.
+local function completion(job)
+  local run = { pending = (job.stdout and 1 or 0) + (job.stderr and 1 or 0) }
+  job._run = run
+  local function finish()
+    if job._run == run and run.code ~= nil and run.pending == 0 then
+      job:_shutdown(run.code, run.signal)
     end
-
-    uv.check_stop(child._shutdown_check)
-    close_safely(child, "_shutdown_check")
-    child._shutdown_check = nil
-
-    child:_shutdown(code, signal)
-
-    -- Remove left over references
-    child = nil
-  end)
-end
-
-local shutdown_factory = function(child, options)
-  return function(code, signal)
-    -- A Job can be restarted. An exit from an earlier run belongs to its own handles.
-    if child.is_shutdown or child._shutdown_check ~= options.shutdown_check then
-      return
-    end
-    start_shutdown_check(child, options, code, signal)
   end
+
+  local function exited(code, signal)
+    run.code, run.signal = code, signal
+    finish()
+  end
+
+  local function drained()
+    run.pending = run.pending - 1
+    finish()
+  end
+
+  return exited, drained
 end
 
 local function expand(path)
@@ -148,9 +144,10 @@ function Job:new(o)
   -- through callbacks can disable recording to avoid retaining every line.
   obj.enable_handlers = F.if_nil(o.enable_handlers, true, o.enable_handlers)
 
-  -- Recording defaults to the handler setting because it depends on those readers.
-  obj.enable_recording =
-    F.if_nil(F.if_nil(o.enable_recording, o.enable_handlers, o.enable_recording), true, o.enable_recording)
+  obj.enable_recording = o.enable_recording
+  if obj.enable_recording == nil then
+    obj.enable_recording = obj.enable_handlers
+  end
 
   if not obj.enable_handlers and obj.enable_recording then
     error "[plenary.job] Cannot record items but disable handlers"
@@ -178,9 +175,8 @@ function Job:_reset()
   self.is_shutdown = nil
   self._cancel_requested = nil
 
-  close_safely(self, "_shutdown_check")
-  self._shutdown_check = nil
-
+  self._run = nil
+  self.process_id, self.code, self.signal = nil, nil, nil
   self.stdin = nil
   self.stdout = nil
   self.stderr = nil
@@ -205,16 +201,6 @@ function Job:_stop()
   close_safely(self, "handle")
 end
 
-function Job:_pipes_are_closed(options)
-  for _, pipe in ipairs { options.stdin, options.stdout, options.stderr } do
-    if pipe and not uv.is_closing(pipe) then
-      return false
-    end
-  end
-
-  return true
-end
-
 --- Send a signal to the running process. The exit callbacks run when it exits.
 ---@param signal? string|integer Defaults to "sigterm".
 ---@return boolean sent, string? error
@@ -233,11 +219,6 @@ end
 
 --- Close the job's handles without sending a signal to the process.
 function Job:shutdown(code, signal)
-  if self._shutdown_check and uv.is_active(self._shutdown_check) then
-    -- shutdown has already started
-    return
-  end
-
   self:_shutdown(code, signal)
 end
 
@@ -250,12 +231,13 @@ function Job:_shutdown(code, signal)
   self.code = code
   self.signal = signal
 
+  self._run = nil
+  -- A manual shutdown may precede EOF. Flush a pending partial line once.
   if self._stdout_reader then
-    pcall(self._stdout_reader, nil, nil, true)
+    pcall(self._stdout_reader)
   end
-
   if self._stderr_reader then
-    pcall(self._stderr_reader, nil, nil, true)
+    pcall(self._stderr_reader)
   end
 
   -- Run all exit callbacks and close the handles before rethrowing the first error.
@@ -284,8 +266,6 @@ function Job:_shutdown(code, signal)
   end
 
   self:_stop()
-  close_safely(self, "_shutdown_check")
-  self._shutdown_check = nil
   self.is_shutdown = true
   self._shutting_down = nil
 
@@ -317,165 +297,50 @@ function Job:_create_uv_options()
   return options
 end
 
-local on_output = function(self, result_key, cb)
-  return coroutine.wrap(function(err, data, is_complete)
-    local result_index = 1
-
-    local line, start, result_line, found_newline
-
-    -- Each stream has its own coroutine. A partial line stays in result_line
-    -- across reads until a newline arrives or shutdown flushes the reader.
-    while true do
-      if data then
-        data = data:gsub("\r", "")
-
-        local processed_index = 1
-        local data_length = #data + 1
-
-        repeat
-          start = string.find(data, "\n", processed_index, true) or data_length
-          line = string.sub(data, processed_index, start - 1)
-          found_newline = start ~= data_length
-
-          -- Consecutive newlines represent an empty line. The end of a chunk
-          -- immediately after a newline contributes no further line.
-          if result_line then
-            result_line = result_line .. line
-          elseif start ~= processed_index or found_newline then
-            result_line = line
-          end
-
-          if found_newline then
-            if self.enable_recording then
-              self[result_key][result_index] = result_line
-            end
-
-            if cb then
-              cb(err, result_line, self)
-            end
-
-            -- Stop processing if we've surpassed the maximum.
-            if self._maximum_results and result_index > self._maximum_results then
-              -- Shutdown once we get the chance.
-              --  Can't call it here, because we'll just keep calling ourselves.
-              vim.schedule(function()
-                self:shutdown()
-              end)
-
-              return
-            end
-
-            result_index = result_index + 1
-            result_line = nil
-          end
-
-          processed_index = start + 1
-        until not found_newline
-      end
-
-      if self.enable_recording then
-        self[result_key][result_index] = result_line
-      end
-
-      -- If we didn't get a newline on the last execute, send the final results.
-      if cb and is_complete and not found_newline then
-        cb(err, result_line, self)
-      end
-
-      if is_complete then
-        return
-      end
-
-      err, data, is_complete = coroutine.yield()
-    end
-  end)
-end
-
---- Stop previous execution and add new pipes.
---- Also regenerates pipes of writer.
-function Job:_prepare_pipes()
-  self:_stop()
-
-  if self.writer then
-    if Job.is_job(self.writer) then
-      self.writer:_prepare_pipes()
-      -- Connect the handles before either process starts. _execute starts the
-      -- consumer first so it is already listening when the writer begins.
-      self.stdin = self.writer.stdout
-    elseif self.writer.write then
-      self.stdin = self.writer
-    end
-  end
-
-  if not self.stdin then
-    self.stdin = self.interactive and uv.new_pipe(false) or nil
-  end
-
-  self.stdout = uv.new_pipe(false)
-  self.stderr = uv.new_pipe(false)
-end
-
 --- Execute job. Should be called only after preprocessing is done.
-function Job:_execute()
+function Job:_execute(destination)
   local options = self:_create_uv_options()
 
   if self._user_on_start then
     self:_user_on_start()
   end
 
-  self._shutdown_check = uv.new_check()
-  options.shutdown_check = self._shutdown_check
-  self.handle, self.pid = uv.spawn(options.command, options, shutdown_factory(self, options))
-
-  if not self.handle then
-    close_safely(self, "_shutdown_check")
-    self._shutdown_check = nil
+  local exited, drained = completion(self)
+  local handle, pid = uv.spawn(options.command, options, exited)
+  if not handle then
+    self._run = nil
     self:_stop()
-    error(debug.traceback("Failed to spawn process: " .. vim.inspect(self)))
+    error("Failed to spawn " .. self.command .. ": " .. tostring(pid))
   end
+  self.handle, self.process_id = handle, pid
 
-  if self.enable_handlers then
-    self._stdout_reader = on_output(self, "_stdout_results", self._user_on_stdout)
-    self.stdout:read_start(self._stdout_reader)
-
-    self._stderr_reader = on_output(self, "_stderr_results", self._user_on_stderr)
-    self.stderr:read_start(self._stderr_reader)
+  if self.stdout then
+    local callback = self.enable_handlers and self._user_on_stdout
+    self._stdout_reader = streams.read(self, "stdout", callback, drained, destination)
   end
-
-  if self.writer then
-    if Job.is_job(self.writer) then
-      self.writer:_execute()
-    elseif type(self.writer) == "table" and compat.islist(self.writer) then
-      local writer_len = #self.writer
-      for i, v in ipairs(self.writer) do
-        self.stdin:write(v)
-        if i ~= writer_len then
-          self.stdin:write "\n"
-        else
-          self.stdin:write("\n", function()
-            pcall(self.stdin.close, self.stdin)
-          end)
-        end
-      end
-    elseif type(self.writer) == "string" then
-      self.stdin:write(self.writer, function()
-        self.stdin:close()
-      end)
-    elseif self.writer.write then
-      self.stdin = self.writer
-    else
-      error("Unknown self.writer: " .. vim.inspect(self.writer))
-    end
+  if self.stderr then
+    self._stderr_reader = streams.read(self, "stderr", self._user_on_stderr, drained)
+  end
+  if Job.is_job(self.writer) then
+    -- Start the consumer first. Its stdin receives the producer's raw bytes.
+    self.writer:_start(self.stdin)
+  elseif self.writer then
+    streams.write(self)
   end
 
   return self
 end
 
+function Job:_start(destination)
+  self:_stop()
+  self:_reset()
+  streams.prepare(self, destination)
+  self:_execute(destination)
+end
+
 --- Create fresh pipes and spawn the child. Results accumulate as the event loop runs.
 function Job:start()
-  self:_reset()
-  self:_prepare_pipes()
-  self:_execute()
+  self:_start()
 end
 
 --- Start the job and wait for completion. A timeout raises an error.
@@ -500,8 +365,10 @@ function Job:stderr_result()
   return self._stderr_results
 end
 
+--- Return the last spawned process ID, or nil before the first start.
+---@return integer?
 function Job:pid()
-  return self.pid
+  return self.process_id
 end
 
 function Job:wait(timeout, wait_interval, should_redraw)

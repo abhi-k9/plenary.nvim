@@ -1,3 +1,4 @@
+local once = require "plenary.async._once"
 local co = coroutine
 local errors = require "plenary.errors"
 local traceback_error = errors.traceback_error
@@ -44,10 +45,11 @@ local execute = function(future, callback)
 end
 
 ---Creates an async function with a callback style function.
+---@param repeating? boolean Resume on the first event only
 ---@param func function: A callback style function to be converted. The last argument must be the callback.
 ---@param argc number: The number of arguments of func. Must be included.
 ---@return function: Returns an async function
-M.wrap = function(func, argc)
+M.wrap = function(func, argc, repeating)
   if type(func) ~= "function" then
     traceback_error("type error :: expected func, got " .. type(func))
   end
@@ -62,7 +64,7 @@ M.wrap = function(func, argc)
     local function future(step)
       if step then
         if type(argc) == "number" then
-          params[argc] = step
+          params[argc] = repeating and once(step) or step
           params.n = argc
         else
           table.insert(params, step) -- change once not optional

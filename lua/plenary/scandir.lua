@@ -1,6 +1,6 @@
 local Path = require "plenary.path"
 local os_sep = Path.path.sep
-local F = require "plenary.functional"
+local Deque = require("plenary.async.structs").Deque
 local compat = require "plenary.compat"
 
 local uv = vim.uv
@@ -25,7 +25,7 @@ local make_gitignore = function(basepath)
           prefix = l:sub(1, 1)
         end
         if prefix == "/" then
-          l = v .. l
+          l = (os_sep == "\\" and v:gsub("\\", "/") or v) .. l
         end
         if not (prefix == "" or prefix == "#") then
           local el = vim.trim(l)
@@ -48,16 +48,18 @@ local make_gitignore = function(basepath)
   return function(bp, entry)
     for _, v in ipairs(bp) do
       if patterns[v] and entry:find(v, 1, true) then
+        local candidate = os_sep == "\\" and entry:gsub("\\", "/") or entry
         local negated = false
         for _, w in ipairs(patterns[v].ignored) do
-          if not negated and entry:match(w) then
+          if not negated and candidate:match(w) then
             for _, inverse in ipairs(patterns[v].negated) do
-              if not negated and entry:match(inverse) then
+              if not negated and candidate:match(inverse) then
                 negated = true
               end
             end
             if not negated then
-              return false
+              -- Be conservative if a negation could include a descendant.
+              return false, #patterns[v].negated > 0
             end
           end
         end
@@ -111,34 +113,52 @@ local function emit(opts, data, entry, typ)
   end
 end
 
--- Both scanners use this step. Queue a visible directory within the depth limit
--- even when its own name fails the result filter, so its children can still match.
-local process_item = function(opts, name, typ, current_dir, next_dir, bp, data, giti, msp)
-  if opts.hidden or name:sub(1, 1) ~= "." then
-    if typ == "directory" then
-      local entry = current_dir .. os_sep .. name
-      if opts.depth then
-        table.insert(next_dir, handle_depth(bp, entry, opts.depth))
-      else
-        table.insert(next_dir, entry)
-      end
-      if opts.add_dirs or opts.only_dirs then
-        if not giti or giti(bp, entry .. "/") then
-          if not msp or msp(entry) then
-            emit(opts, data, entry, typ)
-          end
-        end
-      end
-    elseif not opts.only_dirs then
-      local entry = current_dir .. os_sep .. name
-      if not giti or giti(bp, entry) then
-        if not msp or msp(entry) then
-          emit(opts, data, entry, typ)
-        end
-      end
-    end
+-- Use a FIFO with constant-time removal. Removing index 1 from a Lua array
+-- shifts all the remaining paths on every visit to a wide directory.
+local function queue(roots)
+  local pending = Deque.new()
+  for _, root in ipairs(roots) do
+    pending:pushright(root)
+  end
+  return pending
+end
+
+local function process_item(opts, name, typ, current_dir, pending, roots, data, gitignore, matches)
+  if not opts.hidden and name:sub(1, 1) == "." then
+    return
+  end
+  local entry = current_dir .. os_sep .. name
+  local directory = typ == "directory"
+  local visible, may_include = true, false
+  if gitignore then
+    visible, may_include = gitignore(roots, directory and entry .. "/" or entry)
+  end
+
+  -- A search filter selects results, never subtrees. Only prune ignored
+  -- directories when the root has no rules that might re-include a child.
+  if directory and (visible or may_include) and (not opts.depth or handle_depth(roots, entry, opts.depth)) then
+    pending:pushright(entry)
+  end
+  if not visible or (directory and not (opts.add_dirs or opts.only_dirs)) or (not directory and opts.only_dirs) then
+    return
+  end
+  if not matches or matches(entry) then
+    emit(opts, data, entry, typ)
   end
 end
+
+---@class PlenaryScanOptions
+---@field hidden? boolean
+---@field depth? integer
+---@field add_dirs? boolean
+---@field only_dirs? boolean
+---@field respect_gitignore? boolean
+---@field search_pattern? string|string[]|fun(path: string): boolean
+---@field silent? boolean
+---@field collect? boolean
+---@field on_insert? fun(path: string, kind: string)
+---@field on_error? fun(err: string, path: string)
+---@field on_exit? fun(paths: string[], cancelled: boolean)
 
 --- Recursively scan one root or an array of roots and return matching paths.
 --- Hidden entries are skipped unless hidden=true. Set add_dirs to include
@@ -148,19 +168,21 @@ end
 --- search_pattern accepts a Lua pattern, an array of patterns (any match),
 --- or a predicate called with the entry path. on_insert(path, type) runs for
 --- each match as it is added to the result.
+---@param path string|string[]
+---@param opts? PlenaryScanOptions
+---@return string[]
 m.scan_dir = function(path, opts)
   opts = opts or {}
 
   local data = {}
   local base_paths = compat.flatten { path }
-  local next_dir = compat.flatten { path }
 
   local gitignore = opts.respect_gitignore and make_gitignore(base_paths) or nil
   local match_search_pat = opts.search_pattern and gen_search_pat(opts.search_pattern) or nil
 
   for i = #base_paths, 1, -1 do
     if uv.fs_access(base_paths[i], "X") == false then
-      if not F.if_nil(opts.silent, false, opts.silent) then
+      if not opts.silent then
         print(string.format("%s is not accessible by the current user!", base_paths[i]))
       end
       table.remove(base_paths, i)
@@ -170,8 +192,9 @@ m.scan_dir = function(path, opts)
     return {}
   end
 
+  local next_dir = queue(base_paths)
   repeat
-    local current_dir = table.remove(next_dir, 1)
+    local current_dir = next_dir:popleft()
     local fd = uv.fs_scandir(current_dir)
     if fd then
       while true do
@@ -182,7 +205,7 @@ m.scan_dir = function(path, opts)
         process_item(opts, name, typ, current_dir, next_dir, base_paths, data, gitignore, match_search_pat)
       end
     end
-  until #next_dir == 0
+  until next_dir:is_empty()
   return data
 end
 
@@ -191,15 +214,18 @@ end
 --- on_error(err, path) receives scan errors while traversal continues.
 --- on_exit(results, cancelled) runs once, including after cancellation or an empty scan.
 --- Returns a handle whose cancel() method stops delivery and further traversal.
+---@param path string|string[]
+---@param opts? PlenaryScanOptions
+---@return {cancel: fun(): boolean}
 m.scan_dir_async = function(path, opts)
   opts = opts or {}
 
   local data = {}
   local collected = opts.collect ~= false and data or nil
   local base_paths = compat.flatten { path }
-  local next_dir = compat.flatten { path }
   local gitignore = opts.respect_gitignore and make_gitignore(base_paths) or nil
   local match_search_pat = opts.search_pattern and gen_search_pat(opts.search_pattern) or nil
+  local next_dir = queue(base_paths)
   local cancelled, finished = false, false
 
   local function finish()
@@ -215,7 +241,7 @@ m.scan_dir_async = function(path, opts)
   -- One directory read is in flight at a time. Cancellation sets a flag checked
   -- both on return from libuv and between entries (on_insert can cancel a scan).
   local function scan_next()
-    local current_dir = table.remove(next_dir, 1)
+    local current_dir = next_dir:popleft()
     if cancelled or not current_dir then
       finish()
       return
@@ -245,7 +271,7 @@ m.scan_dir_async = function(path, opts)
     end)
   end
 
-  if #next_dir == 0 then
+  if next_dir:is_empty() then
     vim.schedule(finish)
   else
     scan_next()

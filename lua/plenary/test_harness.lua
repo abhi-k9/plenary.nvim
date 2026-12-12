@@ -199,6 +199,10 @@ local function test_paths(paths, opts)
       if opts.minimal_init then
         table.insert(args, "-u")
         table.insert(args, opts.minimal_init)
+      else
+        -- --noplugin alone still runs the user's init. Start clean and add
+        -- the checkout and Plenary to the runtime path with the command above.
+        table.insert(args, "--clean")
       end
     elseif opts.init then
       table.insert(args, "-u")
@@ -293,6 +297,19 @@ local function test_paths(paths, opts)
   return finish()
 end
 
+---@class PlenaryTestOptions
+---@field nvim_cmd? string
+---@field init? string
+---@field minimal_init? string
+---@field sequential? boolean
+---@field keep_going? boolean
+---@field timeout? integer Milliseconds per sequential spec or parallel batch
+---@field filter? string Literal substring of a full test name
+---@field junit? string
+---@field allow_empty? boolean
+
+---@param directory string
+---@param opts? PlenaryTestOptions
 function harness.test_directory(directory, opts)
   print "Starting..."
   local paths, err = harness._find_files_to_run(directory)
@@ -307,6 +324,8 @@ function harness.test_directory_command(command)
   return harness.test_directory(command_args(command))
 end
 
+---@param filepath string
+---@param opts? PlenaryTestOptions
 function harness.test_file(filepath, opts)
   return test_paths({ Path:new(filepath) }, opts)
 end

@@ -12,8 +12,10 @@ To run the current spec file in a floating window, you can use the keymap
 >
   nmap <leader>t <Plug>PlenaryTestFile
 <
-In this case, the test is run with a minimal configuration, that includes in
-its runtimepath only plenary.nvim and the current working directory.
+By default each child starts with --clean and --noplugin. The harness adds
+Plenary and the project directory to Neovim's clean runtime path. This skips
+the user's init and plugins. Use minimal_init to supply a test configuration
+or init to enable normal plugin loading with a specific configuration.
 
 With Plenary installed, run a directory from the project root: >
   nvim --headless -c "PlenaryBustedDirectory tests"

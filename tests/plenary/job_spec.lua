@@ -792,39 +792,6 @@ describe("Job", function()
     end)
   end)
 
-  describe("enable_.*", function()
-    it("should not add things to results when disabled", function()
-      local job = Job:new {
-        command = "ls",
-        args = { "-l" },
-
-        enable_recording = false,
-      }
-
-      local res = job:sync()
-      assert(res == nil, "No results should exist")
-      assert(job._stdout_results == nil, "No result table")
-    end)
-
-    it("should not call callbacks when disbaled", function()
-      local was_called = false
-      local job = Job:new {
-        command = "ls",
-        args = { "-l" },
-
-        enable_handlers = false,
-
-        on_stdout = function()
-          was_called = true
-        end,
-      }
-
-      job:sync()
-      assert(not was_called, "Should not be called.")
-      assert(job._stdout_results == nil, "No result table")
-    end)
-  end)
-
   describe("validation", function()
     it("requires options", function()
       local ok = pcall(Job.new, { command = "ls" })

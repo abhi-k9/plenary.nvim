@@ -151,6 +151,18 @@ describe("CURL Wrapper:", function()
       eq(401, res.status)
     end)
 
+    it("accepts the documented two-element auth list", function()
+      local response = curl.get(base_url .. "/basic-auth", { auth = { "postman", "password" } })
+      eq(200, response.status)
+    end)
+
+    it("keeps auth punctuation literal and a positional request URL", function()
+      local url = base_url .. "/get"
+      local argv = curl.request(url, { auth = { "user", "a+b c" }, dry_run = true })
+      eq(url, argv[#argv])
+      eq("user:a+b c", argv[vim.fn.index(argv, "-u") + 2])
+    end)
+
     it("sends with basic-auth as table", function()
       local url = base_url .. "/basic-auth"
       local res = curl.get(url, { auth = { postman = "password" } })

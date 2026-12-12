@@ -7,147 +7,19 @@ local uv = vim.uv
 
 local F = require "plenary.functional"
 
-local path = {}
-path.home = uv.os_homedir()
+local names = require "plenary.path._paths"
+local files = require "plenary.path._io"
+local path = names.path
+local clean = names.clean
+local is_uri = names.is_uri
 
-path.sep = (function()
-  if jit then
-    local os = string.lower(jit.os)
-    if os ~= "windows" then
-      return "/"
-    else
-      return "\\"
-    end
-  else
-    return package.config:sub(1, 1)
-  end
-end)()
-
-path.root = (function()
-  if path.sep == "/" then
-    return function()
-      return "/"
-    end
-  else
-    return function(base)
-      base = base or uv.cwd()
-      return base:sub(1, 1) .. ":\\"
-    end
-  end
-end)()
-
--- Retain the exported mode constants for callers. Internally libuv already
--- reports the file type, including on platforms with different mode bits.
-path.S_IF = { DIR = 0x4000, REG = 0x8000 }
-
-local concat_paths = function(...)
+local function concat_paths(...)
   return table.concat({ ... }, path.sep)
 end
 
-local function is_root(pathname)
-  if path.sep == "\\" then
-    return string.match(pathname, "^[A-Z]:\\?$")
-  end
-  return pathname == "/"
-end
-
-local _split_by_separator = (function()
-  local formatted = string.format("([^%s]+)", path.sep)
-  return function(filepath)
-    local t = {}
-    for str in string.gmatch(filepath, formatted) do
-      table.insert(t, str)
-    end
-    return t
-  end
-end)()
-
-local is_uri = function(filename)
-  return string.match(filename, "^%a[%w+-.]*://") ~= nil
-end
-
-local is_absolute = function(filename, sep)
-  if sep == "\\" then
-    return string.match(filename, "^[%a]:[\\/].*$") ~= nil
-  end
-  return string.sub(filename, 1, 1) == sep
-end
-
-local function _normalize_path(filename, cwd)
-  if is_uri(filename) then
-    return filename
-  end
-
-  -- handles redundant `./` in the middle
-  local redundant = path.sep .. "%." .. path.sep
-  if filename:match(redundant) then
-    filename = filename:gsub(redundant, path.sep)
-  end
-
-  local out_file = filename
-
-  local has = string.find(filename, path.sep .. "..", 1, true) or string.find(filename, ".." .. path.sep, 1, true)
-
-  if has then
-    local is_abs = is_absolute(filename, path.sep)
-    local split_without_disk_name = function(filename_local)
-      local parts = _split_by_separator(filename_local)
-      -- Remove disk name part on Windows
-      if path.sep == "\\" and is_absolute(filename_local, path.sep) then
-        table.remove(parts, 1)
-      end
-      return parts
-    end
-
-    local parts = split_without_disk_name(filename)
-    local idx = 1
-    -- Cancel each .. against the preceding component. Count leading .. steps
-    -- separately so a relative path that climbs to the root can regain its prefix.
-    local initial_up_count = 0
-
-    repeat
-      if parts[idx] == ".." then
-        if idx == 1 then
-          initial_up_count = initial_up_count + 1
-        end
-        table.remove(parts, idx)
-        table.remove(parts, idx - 1)
-        if idx > 1 then
-          idx = idx - 2
-        else
-          idx = idx - 1
-        end
-      end
-      idx = idx + 1
-    until idx > #parts
-
-    local prefix = ""
-    if is_abs or #split_without_disk_name(cwd) == initial_up_count then
-      prefix = path.root(is_abs and filename or cwd)
-    end
-
-    out_file = prefix .. table.concat(parts, path.sep)
-  end
-
-  return out_file
-end
-
-local clean = function(pathname)
-  if is_uri(pathname) then
-    return pathname
-  end
-
-  -- Remove double path seps, it's annoying
-  pathname = pathname:gsub(path.sep .. path.sep, path.sep)
-
-  -- Remove trailing path sep if not root
-  if not is_root(pathname) and pathname:sub(-1) == path.sep then
-    return pathname:sub(1, -2)
-  end
-  return pathname
-end
-
 ---@class Path
+---@field filename string
+---@field _sep string
 local Path = {
   path = path,
 }
@@ -266,9 +138,9 @@ end
 --- Return a normalized absolute name. For a missing relative path, build it from the working directory.
 function Path:absolute()
   if self:is_absolute() then
-    return _normalize_path(self.filename, self._cwd)
+    return names.normalize(self.filename, self._cwd)
   else
-    return _normalize_path(self._absolute or table.concat({ self._cwd, self.filename }, self._sep), self._cwd)
+    return names.normalize(self._absolute or table.concat({ self._cwd, self.filename }, self._sep), self._cwd)
   end
 end
 
@@ -360,7 +232,7 @@ function Path:normalize(cwd)
     self.filename = "~" .. path.sep .. string.sub(self.filename, (finish + 1), -1)
   end
 
-  return _normalize_path(clean(self.filename), self._cwd)
+  return names.normalize(clean(self.filename), self._cwd)
 end
 
 local function shorten_len(filename, len, exclude)
@@ -494,67 +366,64 @@ function Path:mkdir(opts)
   return true
 end
 
-function Path:rmdir()
-  if not self:exists() then
-    return
+-- Mutations act on the directory entry itself. Path:absolute() may have
+-- cached the target of a relative symlink, so never use it for these operations.
+local function entry_name(p)
+  local name = p.filename
+  if path.sep == "\\" then
+    name = name:gsub("/", "\\")
   end
-
-  uv.fs_rmdir(self:absolute())
+  if name == "" or name:match "^/+$" or name:match "^%a:[\\/]*$" then
+    error "Expected a file or directory name"
+  end
+  name = name:gsub(path.sep .. "+$", "")
+  local last = name:match("[^" .. path.sep .. "]+$")
+  assert(last and last ~= "." and last ~= "..", "Expected a named directory entry")
+  if not names.is_absolute(name, path.sep) then
+    name = concat_paths(p._cwd, name)
+  end
+  return name
 end
 
+function Path:rmdir()
+  return uv.fs_rmdir(entry_name(self))
+end
+
+--- Move this entry without following its final symlink. Only a successful
+--- rename changes the object. libuv failures return nil and an error message.
+---@param opts {new_name: string}
+---@return boolean? success, string? err
 function Path:rename(opts)
-  opts = opts or {}
-  if not opts.new_name or opts.new_name == "" then
-    error "Please provide the new name!"
-  end
-
-  -- handles `.`, `..`, `./`, and `../`
-  if opts.new_name:match "^%.%.?/?\\?.+" then
-    opts.new_name = {
-      uv.fs_realpath(opts.new_name:sub(1, 3)),
-      opts.new_name:sub(4, #opts.new_name),
-    }
-  end
-
-  local new_path = Path:new(opts.new_name)
-
-  if new_path:exists() then
+  assert(opts and type(opts.new_name) == "string" and opts.new_name ~= "", "Please provide the new name!")
+  local dest = Path:new(opts.new_name)
+  local target = entry_name(dest)
+  if uv.fs_lstat(target) then
     error "File or directory already exists!"
   end
 
-  local status = uv.fs_rename(self:absolute(), new_path:absolute())
-  self.filename = new_path.filename
-
-  return status
+  local ok, err = uv.fs_rename(entry_name(self), target)
+  if ok then
+    self.filename, self._cwd, self._absolute = dest.filename, dest._cwd, nil
+  end
+  return ok, err
 end
 
---- Copy files or folders with defaults akin to GNU's `cp`.
----@param opts table: options to pass to toggling registered actions
----@field destination string|Path: target file path to copy to
----@field recursive bool: whether to copy folders recursively (default: false)
----@field override bool: whether to override files (default: true)
----@field interactive bool: confirm if copy would override; precedes `override` (default: false)
----@field respect_gitignore bool: skip folders ignored by all detected `gitignore`s (default: false)
----@field hidden bool: whether to add hidden files in recursively copying folders (default: true)
----@field parents bool: whether to create possibly non-existing parent dirs of `opts.destination` (default: false)
----@field exists_ok bool: whether ok if `opts.destination` exists, if so folders are merged (default: true)
----@return table {[Path of destination]: bool} indicating success of copy; nested tables constitute sub dirs
-function Path:copy(opts)
-  opts = opts or {}
-  opts.recursive = F.if_nil(opts.recursive, false, opts.recursive)
-  opts.override = F.if_nil(opts.override, true, opts.override)
+---@class PlenaryCopyOptions
+---@field destination string|Path
+---@field recursive? boolean
+---@field override? boolean
+---@field interactive? boolean
+---@field respect_gitignore? boolean
+---@field hidden? boolean
+---@field parents? boolean
+---@field exists_ok? boolean
 
-  local dest = opts.destination
-  -- handles `.`, `..`, `./`, and `../`
-  if not Path.is_path(dest) then
-    if type(dest) == "string" and dest:match "^%.%.?/?\\?.+" then
-      dest = {
-        uv.fs_realpath(dest:sub(1, 3)),
-        dest:sub(4, #dest),
-      }
-    end
-    dest = Path:new(dest)
-  end
+--- Copy files or folders with defaults akin to GNU's `cp`.
+---@param opts PlenaryCopyOptions
+---@return table<Path, boolean|table> Results keyed by destination, nested for directories.
+function Path:copy(opts)
+  assert(opts.destination, "A copy destination is required")
+  local dest = Path:new(opts.destination)
   -- success is true in case file is copied, false otherwise
   local success = {}
   if not self:is_dir() then
@@ -568,7 +437,7 @@ function Path:copy(opts)
       )
     else
       -- nil: not overriden if `override = false`
-      success[dest] = uv.fs_copyfile(self:absolute(), dest:absolute(), { excl = not opts.override }) or false
+      success[dest] = uv.fs_copyfile(self:absolute(), dest:absolute(), { excl = opts.override == false }) or false
     end
     return success
   end
@@ -587,13 +456,11 @@ function Path:copy(opts)
     })
     for _, entry in ipairs(data) do
       local entry_path = Path:new(entry)
-      local suffix = table.remove(entry_path:_split())
+      -- Keep the spelling of the entry even if it names a link. A shallow
+      -- options copy keeps the caller's destination and Path caches intact.
+      local suffix = entry:match("[^" .. path.sep .. "]+$")
       local new_dest = dest:joinpath(suffix)
-      -- A Path is a table. Remove the parent destination before the deep merge
-      -- so the child gets its own Path object and cached fields.
-      opts.destination = nil
-      local new_opts = vim.tbl_deep_extend("force", opts, { destination = new_dest })
-      -- nil: not overriden if `override = false`
+      local new_opts = vim.tbl_extend("force", opts, { destination = new_dest })
       success[new_dest] = entry_path:copy(new_opts) or false
     end
     return success
@@ -627,33 +494,12 @@ function Path:touch(opts)
   return true
 end
 
+--- Remove the named entry. Recursive removal visits a directory once,
+--- unlinks symlinks as leaves and stops at the first filesystem error.
+---@param opts? {recursive?: boolean}
+---@return boolean? success, string? err
 function Path:rm(opts)
-  opts = opts or {}
-
-  local recursive = F.if_nil(opts.recursive, false, opts.recursive)
-  if recursive then
-    local scan = require "plenary.scandir"
-    local abs = self:absolute()
-
-    -- first unlink all files
-    scan.scan_dir(abs, {
-      hidden = true,
-      on_insert = function(file)
-        uv.fs_unlink(file)
-      end,
-    })
-
-    local dirs = scan.scan_dir(abs, { add_dirs = true, hidden = true })
-    -- iterate backwards to clean up remaining dirs
-    for i = #dirs, 1, -1 do
-      uv.fs_rmdir(dirs[i])
-    end
-
-    -- now only abs is missing
-    uv.fs_rmdir(abs)
-  else
-    uv.fs_unlink(self:absolute())
-  end
+  return files.remove(entry_name(self), opts and opts.recursive)
 end
 
 -- Path:is_* {{{
@@ -662,7 +508,7 @@ function Path:is_dir()
 end
 
 function Path:is_absolute()
-  return is_absolute(self.filename, self._sep)
+  return names.is_absolute(self.filename, self._sep)
 end
 -- }}}
 
@@ -706,50 +552,22 @@ function Path:open() end
 function Path:close() end
 
 function Path:write(txt, flag, mode)
-  assert(flag, [[Path:write requires a flag! For example: 'w' or 'a']])
-
-  mode = mode or 438
-
-  local fd = assert(uv.fs_open(self:_fs_filename(), flag, mode))
-  assert(uv.fs_write(fd, txt, -1))
-  assert(uv.fs_close(fd))
+  assert(flag, [[Path:write requires a flag! For example 'w' or 'a']])
+  files.write(self:_fs_filename(), txt, flag, mode or 438)
 end
 
 function Path:_read()
-  self = check_self(self)
-
-  local fd = assert(uv.fs_open(self:_fs_filename(), "r", 438))
-  local stat = assert(uv.fs_fstat(fd))
-  local data = assert(uv.fs_read(fd, stat.size, 0))
-  assert(uv.fs_close(fd))
-
-  return data
+  return files.read(check_self(self):_fs_filename())
 end
 
 function Path:_read_async(callback)
-  uv.fs_open(self.filename, "r", 438, function(err_open, fd)
-    if err_open then
-      print("We tried to open this file but couldn't. We failed with following error message: " .. err_open)
-      return
-    end
-    uv.fs_fstat(fd, function(err_fstat, stat)
-      assert(not err_fstat, err_fstat)
-      if stat.type ~= "file" then
-        return callback ""
-      end
-      uv.fs_read(fd, stat.size, 0, function(err_read, data)
-        assert(not err_read, err_read)
-        uv.fs_close(fd, function(err_close)
-          assert(not err_close, err_close)
-          return callback(data)
-        end)
-      end)
-    end)
-  end)
+  return files.read_async(self:_fs_filename(), callback)
 end
 
---- With no callback, read the whole file synchronously. Passing a callback starts a libuv read
---- and delivers the contents to the callback on success.
+--- Read synchronously or pass a callback to receive the contents once.
+--- Async failures call callback(nil, err) after releasing any open descriptor.
+---@param callback? fun(data: string?, err: string?)
+---@return string? contents
 function Path:read(callback)
   if callback then
     return self:_read_async(callback)
@@ -757,92 +575,18 @@ function Path:read(callback)
   return self:_read()
 end
 
+--- Return the first lines without a final line feed.
+---@param lines? integer
+---@return string?
 function Path:head(lines)
-  lines = lines or 10
-  self = check_self(self)
-  local chunk_size = 256
-
-  local fd = uv.fs_open(self:_fs_filename(), "r", 438)
-  if not fd then
-    return
-  end
-  local stat = assert(uv.fs_fstat(fd))
-  if stat.type ~= "file" then
-    uv.fs_close(fd)
-    return nil
-  end
-
-  local data = ""
-  local index, count = 0, 0
-  while count < lines and index < stat.size do
-    local read_chunk = assert(uv.fs_read(fd, chunk_size, index))
-
-    local i = 0
-    for char in read_chunk:gmatch "." do
-      if char == "\n" then
-        count = count + 1
-        if count >= lines then
-          break
-        end
-      end
-      index = index + 1
-      i = i + 1
-    end
-    data = data .. read_chunk:sub(1, i)
-  end
-  assert(uv.fs_close(fd))
-
-  -- Remove potential newline at end of file
-  if data:sub(-1) == "\n" then
-    data = data:sub(1, -2)
-  end
-
-  return data
+  return files.lines(check_self(self):_fs_filename(), lines or 10, false)
 end
 
+--- Return the last lines, including an unterminated last line.
+---@param lines? integer
+---@return string?
 function Path:tail(lines)
-  lines = lines or 10
-  self = check_self(self)
-  local chunk_size = 256
-
-  local fd = uv.fs_open(self:_fs_filename(), "r", 438)
-  if not fd then
-    return
-  end
-  local stat = assert(uv.fs_fstat(fd))
-  if stat.type ~= "file" then
-    uv.fs_close(fd)
-    return nil
-  end
-
-  local data = ""
-  local index, count = stat.size - 1, 0
-  while count < lines and index > 0 do
-    local real_index = index - chunk_size
-    if real_index < 0 then
-      chunk_size = chunk_size + real_index
-      real_index = 0
-    end
-
-    local read_chunk = assert(uv.fs_read(fd, chunk_size, real_index))
-
-    local i = #read_chunk
-    while i > 0 do
-      local char = read_chunk:sub(i, i)
-      if char == "\n" then
-        count = count + 1
-        if count >= lines then
-          break
-        end
-      end
-      index = index - 1
-      i = i - 1
-    end
-    data = read_chunk:sub(i + 1, #read_chunk) .. data
-  end
-  assert(uv.fs_close(fd))
-
-  return data
+  return files.lines(check_self(self):_fs_filename(), lines or 10, true)
 end
 
 function Path:readlines()
@@ -867,41 +611,11 @@ function Path:iter()
 end
 
 --- Read up to length bytes. A negative offset counts back from the end of the file.
+---@param offset integer
+---@param length integer
+---@return string?
 function Path:readbyterange(offset, length)
-  self = check_self(self)
-
-  local fd = uv.fs_open(self:_fs_filename(), "r", 438)
-  if not fd then
-    return
-  end
-  local stat = assert(uv.fs_fstat(fd))
-  if stat.type ~= "file" then
-    uv.fs_close(fd)
-    return nil
-  end
-
-  if offset < 0 then
-    offset = stat.size + offset
-    -- Windows fails if offset is < 0 even though offset is defined as signed
-    -- http://docs.libuv.org/en/v1.x/fs.html#c.uv_fs_read
-    if offset < 0 then
-      offset = 0
-    end
-  end
-
-  local data = ""
-  while #data < length do
-    local read_chunk = assert(uv.fs_read(fd, length - #data, offset))
-    if #read_chunk == 0 then
-      break
-    end
-    data = data .. read_chunk
-    offset = offset + #read_chunk
-  end
-
-  assert(uv.fs_close(fd))
-
-  return data
+  return files.range(check_self(self):_fs_filename(), offset, length)
 end
 
 function Path:find_upwards(filename)

@@ -1,90 +1,88 @@
-# Popup tracking
+# Floating popups
 
-[WIP] An implementation of the Popup API from vim in Neovim. Hope to upstream
-when complete
+`require("plenary.popup")` opens Neovim floats using a subset of Vim's popup
+options. No setup is required. Run the examples from a Neovim session with
+Plenary on the runtime path.
 
-## Goals
+## Let the user select a line
 
-Provide an API that is compatible with the vim `popup_*` APIs. After
-stablization and any required features are merged into Neovim, we can upstream
-this and expose the API in vimL to create better compatibility.
+```lua
+local popup = require("plenary.popup")
+local win, view = popup.create({ "Build", "Test", "Format" }, {
+  minwidth = 20,
+  cursorline = true,
+  border = true,
+  title = "Action",
+  callback = function(_, text)
+    vim.notify("Selected " .. text)
+  end,
+})
 
-## Notices
-- **2021-09-19:** we now follow Vim's convention of the first line/column of the screen being indexed 1, so that 0 can be used for centering.
-- **2021-08-19:** we now follow Vim's default to `noautocmd` on popup creation. This can be overriden with `vim_options.noautocmd=false`
+-- Move the existing window and its border together.
+popup.move(win, { line = 4, col = 8 })
+view.border:change_title("Choose an action")
+```
 
-## List of Neovim Features Required:
+Move with `j` and `k`, then press Enter. The callback receives the content
+window ID and the selected **displayed line**, including any padding. Plenary
+closes the window after the callback. Closing it directly with `:close` or
+`vim.api.nvim_win_close(win, true)` dismisses it without selecting a line.
 
-- [ ] Key handlers (used for `popup_filter`)
-- [ ] scrollbar for floating windows
-    - [ ] scrollbar
-    - [ ] scrollbarhighlight
-    - [ ] thumbhighlight
+## Show a temporary message
 
-Optional:
+```lua
+local popup = require("plenary.popup")
+popup.create("Saved", {
+  line = "cursor+1",
+  col = "cursor+2",
+  enter = false,
+  moved = "any",
+  time = 2000,
+  borderchars = { "-", "+" },
+})
+```
 
-- [ ] Add forced transparency to a floating window.
-    - Apparently overrides text?
-    - This is for the `mask` feature flag
+This leaves focus in the source buffer. The message closes when the source
+cursor moves or after two seconds, whichever happens first.
 
+## Inputs and return values
 
-Unlikely (due to technical difficulties):
+`popup.create(what, options)` accepts a string, a list of lines, or an existing
+buffer number. Text is copied into a scratch buffer that is wiped on close.
+Passing a buffer preserves its contents and existing buffer settings. Set
+`width` or `minwidth` when displaying a buffer since Plenary only measures
+the width of supplied text.
 
-- [ ] Add `textprop` wrappers?
-    - textprop
-    - textpropwin
-    - textpropid
-- [ ] "close"
-    - But this is mostly because I don't know how to use mouse APIs in nvim. If someone knows. please make an issue in the repo, and maybe we can get it sorted out.
+The first return value is the content window ID. The second is a table with
+`win_id` and an optional `border` object. A border occupies its own float.
+Clipped edges reappear when the popup moves back into view.
 
-Unlikely (due to not sure if people are using):
-- [ ] tabpage
+When a callback is present, the popup temporarily maps Enter in the content
+buffer. Closing the last popup using that mapping restores the original
+buffer-local mapping. A replacement installed by another plugin is preserved.
 
-## Progress
+## Options
 
-Supported features
+| Option | Behavior |
+| --- | --- |
+| `line`, `col` | Screen coordinates start at 1. Zero or an omitted coordinate centers that axis. Use cursor offsets for both axes in a cursor-relative popup. |
+| `pos`, `posinvert` | Anchor at `topleft`, `topright`, `botleft` or `botright`. Set `posinvert = false` to disable vertical flipping on creation. |
+| `width`, `minwidth`, `maxwidth`, `minheight`, `maxheight` | Limit the content area. Text width uses display cells. Initial height comes from the lines. |
+| `padding` | For supplied text, give top, right, bottom and left amounts. An empty list adds one space or row on every side. |
+| `border` | Use `true` or `{}` for all sides, `false` for none, or four flags in top, right, bottom, left order. |
+| `borderchars` | Supply one glyph for all parts, two for sides and corners, or eight for four sides followed by corners clockwise from the top left. |
+| `title`, `titlehighlight` | Give a string for a top-centered title or a list of `{ text = "Title", pos = "NW" }` entries. Positions are NW, N, NE, SW, S and SE. The first title on each edge wins. |
+| `highlight`, `borderhighlight` | Highlight group names for the content and border. |
+| `enter`, `focusable`, `border_focusable` | Plenary enters the popup by default. Focusability controls whether the window participates in normal window navigation. |
+| `cursorline`, `wrap`, `noautocmd` | Set local display options. Window creation and wrap changes suppress autocommands by default. |
+| `time`, `moved` | Close after a duration in milliseconds or on source cursor movement with `moved = "any"`. |
+| `zindex` | Float stacking priority from 1 to 32000, default 50. |
+| `callback`, `finalize_callback` | Select with `callback(win_id, text)`. Complete initial setup with `finalize_callback(win_id, bufnr)`. |
 
-- [x] what
-    - string
-    - list of strings
-    - existing buffer number
-- [x] popup_create-arguments
-    - [x] border
-    - [x] borderchars
-    - [x] col
-    - [x] callback on selection with Enter
-    - [x] cursorline
-    - [x] highlight
-    - [x] line
-    - [x] {max,min}{height,width}
-    - [?] moved
-        - [x] "any" closes the popup when the cursor moves in the source buffer
-        - [ ] "word"
-        - [ ] "WORD"
-        - [ ] "expr"
-        - [ ] (list options)
-    - [x] padding
-    - [?] pos
-        - Somewhat implemented. Doesn't work with borders though.
-    - [x] posinvert
-    - [x] time
-    - [x] title
-    - [x] wrap is local to the popup and honors `noautocmd`
-    - [x] zindex
+`popup.move(win, options)` takes position and size options. It retains omitted
+dimensions and centers omitted coordinates. Supply both coordinates when
+resizing a popup that should stay in a specific location.
 
-## All known unimplemented vim features at the moment
-
-- firstline
-- hidden
-- ~ pos
-- fixed
-- filter
-- filtermode
-- mapping
-- mouse:
-    - mousemoved
-    - close
-    - drag
-    - resize
-
-- (not implemented in vim yet) flip
+Hidden popups, mouse dragging, resizing handles, scrollbars, text properties,
+filters and movement rules other than `"any"` are unsupported. For working
+examples and edge cases, see the [popup specs](tests/plenary/popup_spec.lua).

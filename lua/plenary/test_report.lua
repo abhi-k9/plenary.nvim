@@ -1,10 +1,14 @@
 local M = {}
 
 -- Spec names and traces can contain XML markup or terminal controls. Escape
--- markup and discard control bytes that XML 1.0 cannot represent.
+-- markup and discard control bytes that XML 1.0 cannot represent. writefile
+-- converts embedded line feeds to NUL, so encode whitespace as XML references.
 local function xml(value)
   return (
-    value:gsub("[%z\1-\8\11\12\14-\31]", ""):gsub("[&<>\"']", {
+    value:gsub("[%z\1-\8\11\12\14-\31]", ""):gsub("[&<>\"'\n\r\t]", {
+      ["\n"] = "&#10;",
+      ["\r"] = "&#13;",
+      ["\t"] = "&#9;",
       ["&"] = "&amp;",
       ["<"] = "&lt;",
       [">"] = "&gt;",
