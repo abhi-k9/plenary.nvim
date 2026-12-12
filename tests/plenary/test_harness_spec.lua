@@ -1,22 +1,24 @@
 local eq = assert.are.same
 
-local function run(command)
-  local output = vim.fn.system {
-    vim.v.progpath,
-    "--headless",
-    "--noplugin",
-    "-u",
-    "scripts/minimal.vim",
-    "-i",
-    "NONE",
-    "-c",
-    command,
-    "-c",
-    -- A successful harness command exits Neovim itself. This distinct code
-    -- makes a command that unexpectedly returns visible to the parent test.
-    "99cq",
-  }
-  return vim.v.shell_error, output
+local function run(command, env)
+  local result = vim
+    .system({
+      vim.v.progpath,
+      "--headless",
+      "--noplugin",
+      "-u",
+      "scripts/minimal.vim",
+      "-i",
+      "NONE",
+      "-c",
+      command,
+      "-c",
+      -- A successful harness command exits Neovim itself. This distinct code
+      -- makes a command that unexpectedly returns visible to the parent test.
+      "99cq",
+    }, { env = env, text = true })
+    :wait()
+  return result.code, result.stdout .. result.stderr
 end
 
 describe("test harness", function()
@@ -29,6 +31,19 @@ describe("test harness", function()
   end)
   after_each(function()
     vim.fn.delete(root, "rf")
+  end)
+
+  it("ignores the user's initialization unless an init is requested", function()
+    vim.fn.writefile({
+      [[describe("isolated", function()]],
+      [[  it("starts clean", function() assert.is_nil(vim.g.unexpected_init) end)]],
+      [[end)]],
+    }, file)
+    local env = { VIMINIT = "let g:unexpected_init = 1" }
+    eq(0, run("PlenaryBustedFile " .. file, env))
+    local init = root .. "/requested.vim"
+    vim.fn.writefile({ "let g:unexpected_init = 1" }, init)
+    eq(1, run("PlenaryBustedFile " .. file .. " { minimal_init = " .. vim.inspect(init) .. " }"))
   end)
 
   it("fails discovery for a missing directory even with allow_empty", function()
@@ -68,6 +83,22 @@ describe("test harness", function()
     assert.is_truthy(xml:find('tests="4" failures="1" errors="1" skipped="1"', 1, true))
     assert.is_truthy(xml:find("fail &lt;here&gt;", 1, true))
     assert.is_truthy(xml:find("cannot load &amp; run", 1, true))
+
+    -- Check the actual bytes. readfile converts embedded NUL bytes back to
+    -- newlines and would hide malformed XML in a failing assertion's trace.
+    local python = vim.fn.executable "python3" == 1 and "python3" or "python"
+    local parsed = vim
+      .system({
+        python,
+        "-c",
+        [[import sys, xml.etree.ElementTree as ET
+root = ET.parse(sys.argv[1]).getroot()
+assert "stack traceback" in root.find(".//failure").text
+assert "cannot load & run" in root.find(".//error").text]],
+        report,
+      })
+      :wait()
+    eq(0, parsed.code, parsed.stderr)
   end)
 
   it("terminates a timed-out spec and records an error", function()
