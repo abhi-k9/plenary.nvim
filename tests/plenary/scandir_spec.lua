@@ -1,5 +1,4 @@
 local scan = require "plenary.scandir"
-local mock = require "luassert.mock"
 local stub = require "luassert.stub"
 local eq = assert.are.same
 local windows = vim.fn.has "win32" == 1
@@ -245,7 +244,7 @@ describe("scandir", function()
           end
         end,
       }
-      Path.new = stub.new().returns(mock_path)
+      stub(Path, "new").returns(mock_path)
     end)
     after_each(function()
       Path.new:revert()
@@ -293,6 +292,47 @@ describe("scandir", function()
     end)
   end)
 
+  it("prunes ignored subtrees unless a negation could select a descendant", function()
+    local root = vim.fn.tempname()
+    local child = root .. "/ignored"
+    vim.fn.mkdir(child, "p")
+    vim.fn.writefile({ "text" }, child .. "/keep.txt")
+    local real = vim.uv.fs_scandir
+    local visits = 0
+    vim.uv.fs_scandir = function(...)
+      visits = visits + 1
+      return real(...)
+    end
+    local ok, err = pcall(function()
+      for _, negate in ipairs { false, true } do
+        local rules = { "ignored/" }
+        if negate then
+          table.insert(rules, "!keep.txt")
+        end
+        vim.fn.writefile(rules, root .. "/.gitignore")
+        visits = 0
+        local expected = scan.scan_dir(root, { respect_gitignore = true })
+        eq(negate and 2 or 1, visits)
+        eq(negate and 1 or 0, #expected)
+        local actual
+        scan.scan_dir_async(root, {
+          respect_gitignore = true,
+          on_exit = function(data)
+            actual = data
+          end,
+        })
+        assert(vim.wait(2000, function()
+          return actual ~= nil
+        end))
+        eq(expected, actual)
+        eq(negate and 4 or 2, visits)
+      end
+    end)
+    vim.uv.fs_scandir = real
+    vim.fn.delete(root, "rf")
+    assert(ok, err)
+  end)
+
   describe("ls", function()
     it("works for cwd", function()
       local dirs = scan.ls "."
@@ -300,7 +340,7 @@ describe("scandir", function()
       eq(true, contains_match(dirs, "LICENSE"))
       eq(true, contains_match(dirs, "README.md"))
       eq(true, contains_match(dirs, "lua"))
-      eq(false, contains_match(dirs, "%.git$"))
+      eq(false, contains_match(dirs, "%.gitignore$"))
     end)
 
     it("works for another directory", function()
@@ -318,7 +358,7 @@ describe("scandir", function()
       eq(true, contains_match(dirs, "README.md"))
       eq(true, contains_match(dirs, "LICENSE"))
       eq(true, contains_match(dirs, "lua"))
-      eq(true, contains_match(dirs, "%.git$"))
+      eq(true, contains_match(dirs, "%.gitignore$"))
     end)
   end)
 end)
