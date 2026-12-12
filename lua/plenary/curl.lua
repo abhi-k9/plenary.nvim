@@ -148,7 +148,20 @@ parse.auth = function(xs)
   if not xs then
     return
   end
-  return { "-u", type(xs) == "table" and util.kv_to_str(xs, nil, ":") or xs }
+  -- -u takes a literal user:password pair. Query-string escaping would
+  -- change characters such as spaces or plus signs in the supplied value.
+  if type(xs) == "table" then
+    local user, password
+    if vim.islist(xs) then
+      assert(#xs == 2, "auth expects a user and a password")
+      user, password = xs[1], xs[2]
+    else
+      user, password = next(xs)
+      assert(user and not next(xs, user), "auth expects one user and password pair")
+    end
+    xs = user .. ":" .. password
+  end
+  return { "-u", xs }
 end
 
 parse.url = function(xs, q)
@@ -275,6 +288,24 @@ parse.response = function(lines, dump_path, code)
   }
 end
 
+---@class PlenaryCurlResponse
+---@field status integer
+---@field headers string[]
+---@field body string
+---@field exit integer
+
+---@class PlenaryCurlOptions
+---@field url? string
+---@field method? string
+---@field timeout? number Milliseconds, or zero for no curl deadline
+---@field auth? string|string[]|table<string,string>
+---@field callback? fun(response: PlenaryCurlResponse)
+---@field on_error? fun(err: {message: string, exit: integer?, signal: integer?})
+---@field stream? fun(err: string?, line: string, job: Job)
+---@field dry_run? boolean
+
+---@param specs PlenaryCurlOptions
+---@return PlenaryCurlResponse|Job|string[]
 local request = function(specs)
   local asynchronous = specs.callback or specs.stream
   local timeout = specs.timeout
@@ -389,15 +420,16 @@ return (function()
   local partial = function(method)
     return function(url, opts)
       local spec = {}
-      opts = opts or {}
       if type(url) == "table" then
         opts = url
-        spec.method = method
       else
         spec.url = url
+      end
+      if method ~= "request" then
         spec.method = method
       end
-      opts = method == "request" and opts or (vim.tbl_extend("keep", opts, spec))
+      opts = vim.tbl_extend("keep", opts or {}, spec)
+      assert(type(opts.url) == "string", "A URL is required")
       return request(opts)
     end
   end

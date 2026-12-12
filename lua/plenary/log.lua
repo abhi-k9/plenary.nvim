@@ -73,6 +73,11 @@ local log = {}
 
 local unpack = unpack or table.unpack
 
+--- Construct an independent logger. Per-call file overrides never change
+--- the destinations used by other calls, even when formatting fails.
+---@param config table
+---@param standalone? boolean
+---@return table
 log.new = function(config, standalone)
   config = vim.tbl_deep_extend("force", default_config, config)
 
@@ -120,18 +125,18 @@ log.new = function(config, standalone)
     return table.concat(t, " ")
   end
 
-  local log_at_level = function(level, level_config, message_maker, ...)
+  local log_at_level = function(level, level_config, file_options, message_maker, ...)
     -- Format only enabled messages. Inspecting tables and finding the caller
     -- can be much more expensive than the level check.
     if level < levels[config.level] then
       return
     end
     local msg = message_maker(...)
-    local info = debug.getinfo(config.info_level or 2, "Sl")
+    local info = debug.getinfo((file_options and file_options.info_level) or config.info_level or 2, "Sl")
     local src_path = info.source:sub(2)
     local src_line = info.currentline
     -- Output to console
-    if config.use_console then
+    if not file_options and config.use_console then
       local log_to_console = function()
         local console_string = config.fmt_msg(true, level_config.name, src_path, src_line, msg)
 
@@ -154,14 +159,16 @@ log.new = function(config, standalone)
       if not outfile_parent_path:exists() then
         outfile_parent_path:mkdir { parents = true }
       end
-      local fp = assert(io.open(outfile, "a"))
       local str = config.fmt_msg(false, level_config.name, src_path, src_line, msg)
-      fp:write(str)
-      fp:close()
+      local fp = assert(io.open(outfile, "a"))
+      local written, err = fp:write(str)
+      local closed, close_err = fp:close()
+      assert(written, err)
+      assert(closed, close_err)
     end
 
     -- Output to quickfix
-    if config.use_quickfix then
+    if not file_options and config.use_quickfix then
       local nameupper = level_config.name:upper()
       local formatted_msg = string.format("[%s] %s", nameupper, msg)
       local qf_entry = {
@@ -171,19 +178,26 @@ log.new = function(config, standalone)
         col = 1,
         text = formatted_msg,
       }
-      vim.fn.setqflist({ qf_entry }, "a")
+      local function append()
+        vim.fn.setqflist({ qf_entry }, "a")
+      end
+      if vim.in_fast_event() then
+        vim.schedule(append)
+      else
+        append()
+      end
     end
   end
 
   for i, x in ipairs(config.modes) do
     -- log.info("these", "are", "separated")
     obj[x.name] = function(...)
-      return log_at_level(i, x, make_string, ...)
+      return log_at_level(i, x, nil, make_string, ...)
     end
 
     -- log.fmt_info("These are %s strings", "formatted")
     obj[("fmt_%s"):format(x.name)] = function(...)
-      return log_at_level(i, x, function(...)
+      return log_at_level(i, x, nil, function(...)
         local passed = { ... }
         local fmt = table.remove(passed, 1)
         local inspected = {}
@@ -194,21 +208,18 @@ log.new = function(config, standalone)
       end, ...)
     end
 
-    -- log.lazy_info(expensive_to_calculate)
-    obj[("lazy_%s"):format(x.name)] = function()
-      return log_at_level(i, x, function(f)
-        return f()
-      end)
+    -- log.lazy_info(compute_message) only evaluates the callback when enabled.
+    obj[("lazy_%s"):format(x.name)] = function(compute_message)
+      return log_at_level(i, x, nil, compute_message)
     end
 
-    -- log.file_info("do not print")
-    obj[("file_%s"):format(x.name)] = function(vals, override)
-      local original_console = config.use_console
-      config.use_console = false
-      config.info_level = override.info_level
-      log_at_level(i, x, make_string, unpack(vals))
-      config.use_console = original_console
-      config.info_level = nil
+    -- Accept a single message as well as the original list of values and
+    -- optional stack-level override used by logging wrappers.
+    obj[("file_%s"):format(x.name)] = function(values, override)
+      if type(values) ~= "table" then
+        values = { values }
+      end
+      return log_at_level(i, x, override or {}, make_string, unpack(values))
     end
   end
 
