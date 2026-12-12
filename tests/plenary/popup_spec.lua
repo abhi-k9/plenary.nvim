@@ -212,6 +212,55 @@ describe("plenary.popup", function()
     vim.api.nvim_buf_delete(buf, {})
   end)
 
+  it("restores a buffer-local Enter mapping on selection and dismissal", function()
+    local buf = vim.api.nvim_create_buf(false, true)
+    local function original() end
+    vim.keymap.set("n", "<CR>", original, { buffer = buf, silent = true, desc = "Original action" })
+    for _, select in ipairs { true, false } do
+      local win = popup.create(buf, { callback = function() end })
+      if select then
+        popup.execute_callback(buf)
+      else
+        vim.api.nvim_win_close(win, true)
+      end
+      local mapping = vim.api.nvim_buf_call(buf, function()
+        return vim.fn.maparg("<CR>", "n", false, true)
+      end)
+      eq(original, mapping.callback)
+      eq("Original action", mapping.desc)
+      eq(1, mapping.silent)
+    end
+    vim.api.nvim_buf_delete(buf, {})
+  end)
+
+  it("keeps mappings installed after popup creation", function()
+    local buf = vim.api.nvim_create_buf(false, true)
+    local win = popup.create(buf, { callback = function() end })
+    vim.keymap.set("n", "<CR>", "new", { buffer = buf })
+    vim.api.nvim_win_close(win, true)
+    eq("new", vim.api.nvim_buf_get_keymap(buf, "n")[1].rhs)
+    vim.api.nvim_buf_delete(buf, {})
+  end)
+
+  it("redraws clipped sides when a popup moves inward", function()
+    local win, opts = popup.create("test", { line = 1, col = 1, border = true })
+    popup.move(win, { line = 5, col = 5 })
+    eq({ "╔════╗", "║    ║", "╚════╝" }, opts.border.contents)
+    popup.move(win, { line = 1, col = 1 })
+    popup.move(win, { line = 5, col = 5 })
+    eq("╔════╗", opts.border.contents[1])
+  end)
+
+  it("validates borders before opening a window and preserves the supplied lines", function()
+    local before = #vim.api.nvim_list_wins()
+    eq(false, pcall(popup.create, "test", { border = { 1, 1 } }))
+    eq(before, #vim.api.nvim_list_wins())
+    local lines = { "界" }
+    local win = popup.create(lines, { padding = { 0, 1, 0, 1 } })
+    eq({ "界" }, lines)
+    eq(4, vim.api.nvim_win_get_width(win))
+  end)
+
   it("drops callbacks when a popup is dismissed without a selection", function()
     local win = popup.create("dismiss", {
       callback = function()

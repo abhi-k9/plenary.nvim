@@ -61,15 +61,17 @@ function Border._create_lines(content_win_id, content_win_options, border_win_op
   local content_height = vim.api.nvim_win_get_height(content_win_id)
   local content_width = vim.api.nvim_win_get_width(content_win_id)
 
-  local thickness = border_win_options.border_thickness
+  -- Clip only this drawing. A move away from the screen edge can restore
+  -- sides that were outside the viewport on the previous drawing.
+  local thickness = vim.deepcopy(border_win_options.border_thickness)
 
   local top_enabled = thickness.top == 1
   local right_enabled = thickness.right == 1 and content_pos[2] + content_width < vim.o.columns
   local bot_enabled = thickness.bot == 1
   local left_enabled = thickness.left == 1 and content_pos[2] > 0
 
-  border_win_options.border_thickness.left = left_enabled and 1 or 0
-  border_win_options.border_thickness.right = right_enabled and 1 or 0
+  thickness.left = left_enabled and 1 or 0
+  thickness.right = right_enabled and 1 or 0
 
   local border_lines = {}
   local ranges = {}
@@ -108,7 +110,7 @@ function Border._create_lines(content_win_id, content_win_options, border_win_op
       end
     end
   else
-    border_win_options.border_thickness.top = 0
+    thickness.top = 0
   end
 
   if topline then
@@ -153,14 +155,14 @@ function Border._create_lines(content_win_id, content_win_options, border_win_op
       end
     end
   else
-    border_win_options.border_thickness.bot = 0
+    thickness.bot = 0
   end
 
   if botline then
     table.insert(border_lines, botline)
   end
 
-  return border_lines, ranges
+  return border_lines, ranges, thickness
 end
 
 local title_ns = vim.api.nvim_create_namespace "plenary.window.border"
@@ -199,8 +201,7 @@ end
 -- (generally used in conjunction with `move` or `new`)
 function Border:__align_calc_config(content_win_options, border_win_options)
   border_win_options = vim.tbl_deep_extend("keep", border_win_options, {
-    -- Clipping a border at the screen edge changes only this window's thickness.
-    border_thickness = vim.deepcopy(Border._default_thickness),
+    border_thickness = Border._default_thickness,
 
     topleft = "╔",
     topright = "╗",
@@ -216,12 +217,13 @@ function Border:__align_calc_config(content_win_options, border_win_options)
   self._border_win_options = border_win_options
   self.content_win_options = content_win_options
   -- Update border characters and title_ranges
-  self.contents, self.title_ranges = Border._create_lines(self.content_win_id, content_win_options, border_win_options)
+  local thickness
+  self.contents, self.title_ranges, thickness =
+    Border._create_lines(self.content_win_id, content_win_options, border_win_options)
 
   vim.bo[self.bufnr].modifiable = true
   vim.api.nvim_buf_set_lines(self.bufnr, 0, -1, false, self.contents)
 
-  local thickness = border_win_options.border_thickness
   local nvim_win_config = {
     anchor = content_win_options.anchor,
     relative = content_win_options.relative,
