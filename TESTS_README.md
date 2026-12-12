@@ -45,6 +45,27 @@ parallel and sequential execution, timeouts, and JUnit reports.
 To test **Plenary itself**, run `make test` from its checkout. This loads the
 repository's minimal configuration. For requirements, see [FORK.md](FORK.md).
 
+## Isolate a failure and inspect the report
+
+Children start with `--clean --noplugin` by default. To load a specific setup
+without automatic plugin loading, pass `minimal_init`. Use `init` for a full
+init file with normal plugin loading. Each child shares its current working
+directory with the parent.
+
+From the Plenary checkout, run just the harness tests and inspect the report
+with the Python standard library.
+
+```sh
+nvim --headless --noplugin -u scripts/minimal.vim \
+  -c "PlenaryBustedFile tests/plenary/test_harness_spec.lua { junit = 'results.xml' }"
+python3 -c "import xml.etree.ElementTree as ET; print(ET.parse('results.xml').getroot().attrib)"
+```
+
+The report records pending cases as skipped tests. An assertion failure
+includes its traceback. Spec loading errors and timeouts appear as errors.
+When changing report formatting, exercise a failing spec and parse the
+actual file. Neovim's line reader can hide invalid bytes in multiline text.
+
 ## Test editor interactions
 
 Suppose `lua/example/module.lua` creates a scratch buffer and displays it in

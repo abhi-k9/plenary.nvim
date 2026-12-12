@@ -41,12 +41,12 @@ without a plugin manager.
 
 | If you are changing | Start here | Follow it in |
 | --- | --- | --- |
-| Process execution and HTTP | [job.lua](lua/plenary/job.lua) owns the process and pipes. [curl.lua](lua/plenary/curl.lua) builds curl arguments and turns its output into a response. | [Job specs](tests/plenary/job_spec.lua) and [curl specs](tests/plenary/curl_spec.lua), which start a loopback [HTTP fixture](tests/fixtures/http_echo.py). |
-| Coroutines | [async.lua](lua/plenary/async/async.lua) connects a libuv callback to the next coroutine resume. [control.lua](lua/plenary/async/control.lua) builds channels and semaphores on top. Older plugins use the separate [future-based API](lua/plenary/async_lib/init.lua). | [Async specs](tests/plenary/async), grouped by primitive. |
-| Paths and directory traversal | [path.lua](lua/plenary/path.lua) handles platform-specific names and file operations. Both entry points in [scandir.lua](lua/plenary/scandir.lua) share the same entry filters. | [Path specs](tests/plenary/path_spec.lua), [separator cases](tests/plenary/relative_separators_spec.lua), and [scanner specs](tests/plenary/scandir_spec.lua). |
+| Process execution and HTTP | [job.lua](lua/plenary/job.lua) tracks child exit and stream completion. [_streams.lua](lua/plenary/job/_streams.lua) handles pipes, line boundaries and limits. [curl.lua](lua/plenary/curl.lua) builds curl arguments and turns its output into a response. | [Job specs](tests/plenary/job_spec.lua) and [curl specs](tests/plenary/curl_spec.lua), which start a loopback [HTTP fixture](tests/fixtures/http_echo.py). |
+| Coroutines | [async.lua](lua/plenary/async/async.lua) connects a libuv callback to the next coroutine resume. [_control.lua](lua/plenary/async/_control.lua) builds channels, condition variables and semaphores for both async APIs. Older plugins use the separate [future-based API](lua/plenary/async_lib/init.lua). | [Async specs](tests/plenary/async), grouped by primitive. |
+| Paths and directory traversal | [path.lua](lua/plenary/path.lua) exposes Path methods. [_paths.lua](lua/plenary/path/_paths.lua) normalizes names and [_io.lua](lua/plenary/path/_io.lua) owns descriptors and removal. Both entry points in [scandir.lua](lua/plenary/scandir.lua) share the same entry filters. | [Path specs](tests/plenary/path_spec.lua), [I/O regressions](tests/plenary/path_io_spec.lua), [separator cases](tests/plenary/relative_separators_spec.lua), and [scanner specs](tests/plenary/scandir_spec.lua). |
 | Text and filetypes | [strings.lua](lua/plenary/strings.lua) works with UTF-8 bytes, characters, and screen columns. [filetype.lua](lua/plenary/filetype.lua) combines name and content lookups. | [String specs](tests/plenary/strings_spec.lua) and [filetype specs](tests/plenary/filetype_spec.lua). |
 | Collections | [iterators.lua](lua/plenary/iterators.lua) wraps Lua's generator, parameter, and state. [py_list.lua](lua/plenary/collections/py_list.lua) supplies list operations and iterators. | [Iterator specs](tests/plenary/iterators_spec.lua) and [list specs](tests/plenary/py_list_spec.lua). |
-| Popup positioning and borders | [popup.create](lua/plenary/popup/init.lua) translates Vim popup options. [border.lua](lua/plenary/window/border.lua) draws the decoration in a second Neovim window. | [Popup specs](tests/plenary/popup_spec.lua) and [supported options](POPUP.md). |
+| Popup positioning and borders | [popup.create](lua/plenary/popup/init.lua) coordinates [layout](lua/plenary/popup/_layout.lua) and [selection](lua/plenary/popup/_selection.lua). [border.lua](lua/plenary/window/border.lua) draws the decoration in a second Neovim window. | [Popup specs](tests/plenary/popup_spec.lua) and [supported options](POPUP.md). |
 | The test runner | [plenary.vim](plugin/plenary.vim) registers the commands. [test_harness.lua](lua/plenary/test_harness.lua) starts a headless Neovim per spec. Inside the child, [busted.lua](lua/plenary/busted.lua) installs the test globals and runs the file. | [Harness specs](tests/plenary/test_harness_spec.lua) for exit codes and reports, [Busted specs](tests/plenary/simple_busted_spec.lua) for hooks and nesting. |
 
 When debugging a callback, check which event loop context runs it. A libuv
@@ -55,6 +55,14 @@ unavailable. In a Plenary coroutine, `async.util.scheduler()` resumes on the
 editor loop. For an ordinary callback, `vim.schedule_wrap(fn)` schedules
 `fn` there. The [async API adapter](lua/plenary/async/api.lua) and the
 [test harness](lua/plenary/test_harness.lua) show both patterns.
+
+## Changing a public API
+
+Review the [compatibility policy](FORK.md#compatibility-and-deprecation-policy).
+Add a regression spec for the caller-visible result, including the failure
+path. Keep LuaLS parameter and return annotations, callback examples and
+the migration notes in sync. Use temporary directories for filesystem tests.
+Restore stubs, mappings and buffers before another spec can observe them.
 
 ## Generated and bundled code
 

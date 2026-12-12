@@ -13,3 +13,33 @@ Run `make test` with Neovim, curl, and Python 3 on your PATH. GitHub
 Actions tests Neovim 0.12.0, 0.13.0, and nightly on Linux. macOS and
 Windows run the suite on stable Neovim. The Windows runner also uses the Unix
 command-line utilities included with Git for Windows for process tests.
+
+## Compatibility and deprecation policy
+
+The supported Neovim series are 0.12.x and 0.13.x. Nightly CI provides
+early feedback about upcoming API changes. Neovim versions before 0.12
+are outside the support window.
+
+The public surface includes documented module names, functions, command
+options, callback signatures and return values. Files and fields beginning
+with an underscore are implementation details. New code should use
+`plenary.async`. The future-based `plenary.async_lib` remains available for
+existing plugins and has no scheduled removal.
+
+When deprecating a public API, document its replacement and migration in
+the README and here. Keep a compatibility adapter where the two behaviors
+can coexist. Announce removals before dropping an API. Document corrections
+that require a caller change alongside the fix and cover them in tests.
+
+### Migration notes
+
+- **Job process IDs**. Previously a numeric field replaced the `pid` method
+  after spawn. Change numeric reads from `job.pid` to `job:pid()` or
+  `job.process_id`. Both return nil before the first start.
+- **Async file errors**. Handle `callback(nil, err)` when an asynchronous
+  read fails. The callback now runs on open errors as well as success.
+- **Test isolation**. A default child skips user configuration. If a spec
+  relies on setup from an init file, pass `minimal_init` or `init` explicitly.
+- **Async subscriptions**. Awaiting a listener resumes on the first event.
+  Use an explicit recurring callback to consume later events. The caller
+  still owns the libuv handle and must stop or close it.
