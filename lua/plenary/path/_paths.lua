@@ -1,5 +1,5 @@
--- Lexical path operations live here. Resolving a real path is a separate
--- choice for callers that intend to follow symbolic links.
+-- Keep lexical formatting, cwd anchoring and resolution for callers of
+-- absolute() separate. Only the anchored spelling goes to filesystem calls.
 local uv = vim.uv
 local path = {}
 path.home = uv.os_homedir()
@@ -17,28 +17,36 @@ path.sep = (function()
   end
 end)()
 
-path.root = (function()
-  if path.sep == "/" then
-    return function()
-      return "/"
-    end
-  else
-    return function(base)
-      base = base or uv.cwd()
-      return base:sub(1, 1) .. ":\\"
-    end
+local function native(name)
+  if path.sep == "\\" then
+    return (name:gsub("/", "\\"))
   end
-end)()
+  return name
+end
+
+local function volume_root(base)
+  if path.sep == "/" then
+    return "/"
+  end
+  base = native(base or uv.cwd())
+  -- A share is a volume. Never climb into the server name or treat the
+  -- leading separator pair as a redundant slash.
+  local volume = base:match "^\\\\[^\\]+\\[^\\]+" or base:match "^%a:"
+  return (volume or "") .. "\\"
+end
+
+path.root = volume_root
 
 -- Retain the exported mode constants for callers. Internally libuv already
 -- reports the file type, including on platforms with different mode bits.
 path.S_IF = { DIR = 0x4000, REG = 0x8000 }
 
-local function is_root(pathname)
-  if path.sep == "\\" then
-    return string.match(pathname, "^[A-Z]:\\?$")
+local function is_root(name)
+  if path.sep == "/" then
+    return name:match "^/+$" ~= nil
   end
-  return pathname == "/"
+  name = native(name)
+  return name:gsub("\\+$", "") .. "\\" == volume_root(name)
 end
 
 local _split_by_separator = (function()
@@ -58,9 +66,52 @@ end
 
 local is_absolute = function(filename, sep)
   if sep == "\\" then
-    return string.match(filename, "^[%a]:[\\/].*$") ~= nil
+    return filename:match "^%a:[\\/]" ~= nil or filename:match "^[\\/][\\/]" ~= nil
   end
   return string.sub(filename, 1, 1) == sep
+end
+
+local function working_directory(name, cwd)
+  cwd = cwd or assert(uv.cwd())
+  if path.sep == "\\" then
+    -- D:file is relative to the working directory on D, unlike D:\file.
+    local drive = name:match "^(%a:)[^\\/]" or name:match "^%a:$"
+    if drive and drive:lower() ~= cwd:sub(1, 2):lower() then
+      return assert(uv.fs_realpath(drive .. "."))
+    end
+  end
+  return cwd
+end
+
+-- Prefix relative names without interpreting a single component. In
+-- particular, "link/.." depends on the link target and "missing/.." may
+-- fail. realpath of the whole name would also require the leaf to exist.
+local function anchor(name, cwd)
+  name = native(name)
+  if is_absolute(name, path.sep) then
+    return name
+  end
+  cwd = working_directory(name, cwd)
+  if path.sep == "\\" then
+    if name:sub(1, 1) == "\\" then
+      return volume_root(cwd) .. name:sub(2)
+    end
+    name = name:gsub("^%a:", "")
+  end
+  return cwd .. (cwd:sub(-1) == path.sep and "" or path.sep) .. name
+end
+
+-- Return the parent spelling of an anchored name, keeping intermediate
+-- dots and links for the OS. Stop at a POSIX, drive or UNC share root.
+local function parent(name)
+  name = native(name)
+  if is_root(name) then
+    return nil
+  end
+  local base = name:gsub(path.sep .. "+$", ""):match("^(.*)" .. path.sep)
+  if base then
+    return (base == "" or is_root(base)) and volume_root(name) or base
+  end
 end
 
 local function _normalize_path(filename, cwd)
@@ -81,12 +132,10 @@ local function _normalize_path(filename, cwd)
   if has then
     local is_abs = is_absolute(filename, path.sep)
     local split_without_disk_name = function(filename_local)
-      local parts = _split_by_separator(filename_local)
-      -- Remove disk name part on Windows
       if path.sep == "\\" and is_absolute(filename_local, path.sep) then
-        table.remove(parts, 1)
+        filename_local = native(filename_local):sub(#volume_root(filename_local) + 1)
       end
-      return parts
+      return _split_by_separator(filename_local)
     end
 
     local parts = split_without_disk_name(filename)
@@ -113,7 +162,7 @@ local function _normalize_path(filename, cwd)
 
     local prefix = ""
     if is_abs or #split_without_disk_name(cwd) == initial_up_count then
-      prefix = path.root(is_abs and filename or cwd)
+      prefix = volume_root(is_abs and filename or cwd)
     end
 
     out_file = prefix .. table.concat(parts, path.sep)
@@ -122,13 +171,36 @@ local function _normalize_path(filename, cwd)
   return out_file
 end
 
+-- Consumers such as Telescope open the result of absolute(). Resolve only
+-- through the last parent step, keeping a missing leaf or final link intact.
+-- If a step fails, preserve the failing spelling instead of inventing a path.
+local function absolute(name, cwd)
+  if path.sep == "/" and name:find("/..", 1, true) then
+    if name:sub(-3) == "/.." then
+      return uv.fs_realpath(name) or name
+    end
+    local prefix, rest = name:match "^(.*/%.%.)(/.*)$"
+    if prefix then
+      local base = uv.fs_realpath(prefix)
+      if not base then
+        return name
+      end
+      name = (base == "/" and "" or base) .. rest
+    end
+  end
+  return _normalize_path(name, cwd)
+end
+
 local clean = function(pathname)
   if is_uri(pathname) then
     return pathname
   end
 
-  -- Remove double path seps, it's annoying
-  pathname = pathname:gsub(path.sep .. path.sep, path.sep)
+  local unc = path.sep == "\\" and pathname:sub(1, 2) == [[\\]]
+  pathname = pathname:gsub(path.sep .. "+", path.sep)
+  if unc then
+    pathname = path.sep .. pathname
+  end
 
   -- Remove trailing path sep if not root
   if not is_root(pathname) and pathname:sub(-1) == path.sep then
@@ -139,6 +211,12 @@ end
 
 return {
   path = path,
+  native = native,
+  anchor = anchor,
+  absolute = absolute,
+  working_directory = working_directory,
+  parent = parent,
+  is_root = is_root,
   clean = clean,
   normalize = _normalize_path,
   is_absolute = is_absolute,

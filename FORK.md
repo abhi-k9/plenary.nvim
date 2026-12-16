@@ -33,6 +33,12 @@ that require a caller change alongside the fix and cover them in tests.
 
 ### Migration notes
 
+- **Path formatting**. Use the return value of `normalize(cwd)` for display.
+  It no longer changes the Path's filename. Use `make_relative(cwd)` for
+  an in-place conversion. After a directory change, construct a new Path
+  if you want to work from the new directory. Previously resolved relative
+  Paths and their children keep their original base.
+
 - **Job process IDs**. Previously a numeric field replaced the `pid` method
   after spawn. Change numeric reads from `job.pid` to `job:pid()` or
   `job.process_id`. Both return nil before the first start.

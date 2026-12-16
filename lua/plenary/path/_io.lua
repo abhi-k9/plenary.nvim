@@ -1,8 +1,30 @@
 -- Descriptor ownership stays inside this module. Public Path methods choose
 -- the name to operate on and never need to coordinate close calls.
 local uv = vim.uv
-local sep = package.config:sub(1, 1)
+local names = require "plenary.path._paths"
+local sep = names.path.sep
 local M = {}
+
+-- Only create parents on a missing component. Walk the original spelling
+-- so an intermediate link followed by ".." retains its filesystem meaning.
+function M.mkdir(name, mode, parents, exists_ok)
+  local ok, err, code = uv.fs_mkdir(name, mode)
+  if not ok and parents and code == "ENOENT" then
+    local parent = names.parent(name)
+    if parent then
+      M.mkdir(parent, mode, true, true)
+      ok, err, code = uv.fs_mkdir(name, mode)
+    end
+  end
+  if not ok and exists_ok and code == "EEXIST" then
+    local stat = uv.fs_stat(name)
+    if stat and stat.type == "directory" then
+      return true
+    end
+  end
+  assert(ok, err)
+  return true
+end
 
 function M.remove(name, recursive)
   if not recursive then

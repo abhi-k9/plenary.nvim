@@ -1,4 +1,5 @@
 local Path = require "plenary.path"
+local names = require "plenary.path._paths"
 local os_sep = Path.path.sep
 local Deque = require("plenary.async.structs").Deque
 local compat = require "plenary.compat"
@@ -24,9 +25,6 @@ local make_gitignore = function(basepath)
           l = l:sub(2)
           prefix = l:sub(1, 1)
         end
-        if prefix == "/" then
-          l = (os_sep == "\\" and v:gsub("\\", "/") or v) .. l
-        end
         if not (prefix == "" or prefix == "#") then
           local el = vim.trim(l)
           el = el:gsub("%-", "%%-")
@@ -36,6 +34,9 @@ local make_gitignore = function(basepath)
           el = el:gsub("%*", "%%w+")
           el = el:gsub("%?", "%%w")
           if el ~= "" then
+            if prefix == "/" then
+              el = "^" .. el
+            end
             table.insert(negated and patterns[v].negated or patterns[v].ignored, el)
           end
         end
@@ -47,8 +48,14 @@ local make_gitignore = function(basepath)
   end
   return function(bp, entry)
     for _, v in ipairs(bp) do
-      if patterns[v] and entry:find(v, 1, true) then
-        local candidate = os_sep == "\\" and entry:gsub("\\", "/") or entry
+      -- Only the rule is a pattern. A checkout name can contain %, [
+      -- or words matched by its own ignore rules.
+      local _, last = entry:find(v, 1, true)
+      if patterns[v] and last then
+        local candidate = entry:sub(last + 1)
+        if os_sep == "\\" then
+          candidate = candidate:gsub("\\", "/")
+        end
         local negated = false
         for _, w in ipairs(patterns[v].ignored) do
           if not negated and candidate:match(w) then
@@ -176,12 +183,15 @@ m.scan_dir = function(path, opts)
 
   local data = {}
   local base_paths = compat.flatten { path }
+  -- The queue and callbacks keep the caller's spelling. Anchor libuv
+  -- calls separately because even a synchronous on_insert can change cwd.
+  local cwd = uv.cwd()
 
   local gitignore = opts.respect_gitignore and make_gitignore(base_paths) or nil
   local match_search_pat = opts.search_pattern and gen_search_pat(opts.search_pattern) or nil
 
   for i = #base_paths, 1, -1 do
-    if uv.fs_access(base_paths[i], "X") == false then
+    if uv.fs_access(names.anchor(base_paths[i], cwd), "X") == false then
       if not opts.silent then
         print(string.format("%s is not accessible by the current user!", base_paths[i]))
       end
@@ -195,7 +205,7 @@ m.scan_dir = function(path, opts)
   local next_dir = queue(base_paths)
   repeat
     local current_dir = next_dir:popleft()
-    local fd = uv.fs_scandir(current_dir)
+    local fd = uv.fs_scandir(names.anchor(current_dir, cwd))
     if fd then
       while true do
         local name, typ = uv.fs_scandir_next(fd)
@@ -223,6 +233,9 @@ m.scan_dir_async = function(path, opts)
   local data = {}
   local collected = opts.collect ~= false and data or nil
   local base_paths = compat.flatten { path }
+  -- The queue and callbacks keep the caller's spelling. Anchor libuv
+  -- calls separately because even a synchronous on_insert can change cwd.
+  local cwd = uv.cwd()
   local gitignore = opts.respect_gitignore and make_gitignore(base_paths) or nil
   local match_search_pat = opts.search_pattern and gen_search_pat(opts.search_pattern) or nil
   local next_dir = queue(base_paths)
@@ -247,7 +260,7 @@ m.scan_dir_async = function(path, opts)
       return
     end
 
-    uv.fs_scandir(current_dir, function(err, fd)
+    uv.fs_scandir(names.anchor(current_dir, cwd), function(err, fd)
       if cancelled then
         finish()
         return
@@ -481,14 +494,14 @@ local get_max_len = function(tbl)
   return max_len
 end
 
-local gen_ls = function(data, path, opts)
+local gen_ls = function(data, path, opts, cwd)
   if not data or #data == 0 then
     return {}, {}
   end
 
   local check_link = function(per, file)
     if per:sub(1, 1) == "l" then
-      local resolved = uv.fs_realpath(path .. os_sep .. file)
+      local resolved = uv.fs_realpath(names.anchor(path .. os_sep .. file, cwd))
       if not resolved then
         return file
       end
@@ -509,7 +522,7 @@ local gen_ls = function(data, path, opts)
 
   local stats, permissions_cache = {}, {}
   for _, v in ipairs(data) do
-    local stat = uv.fs_lstat(v)
+    local stat = uv.fs_lstat(names.anchor(v, cwd))
     if stat then
       stats[v] = stat
       get_username(users_tbl, stat.uid)
@@ -625,9 +638,10 @@ m.ls = function(path, opts)
   opts = opts or {}
   opts.depth = opts.depth or 1
   opts.add_dirs = opts.add_dirs or true
+  local cwd = uv.cwd()
   local data = m.scan_dir(path, opts)
 
-  return gen_ls(data, path, opts)
+  return gen_ls(data, path, opts, cwd)
 end
 
 --- m.ls_async
@@ -646,11 +660,12 @@ m.ls_async = function(path, opts)
   opts.depth = opts.depth or 1
   opts.add_dirs = opts.add_dirs or true
 
+  local cwd = uv.cwd()
   local opts_copy = vim.deepcopy(opts)
 
   opts_copy.on_exit = function(data)
     if opts.on_exit then
-      opts.on_exit(gen_ls(data, path, opts_copy))
+      opts.on_exit(gen_ls(data, path, opts_copy, cwd))
     end
   end
 
