@@ -76,3 +76,12 @@ For performance investigations, [plenary.benchmark](lua/plenary/benchmark/init.l
 times repeated calls and [plenary.profile](lua/plenary/profile.lua) exposes the
 bundled LuaJIT sampling profiler. The [large-job experiment](tests/manual/large_job_spec.lua)
 uses machine-specific paths and runs separately from the automated suite.
+
+## Fork automation
+
+[Verification](.github/workflows/default.yml) runs on PRs, pushes to `master`
+and manual dispatch. It uses read-only repository permissions and uploads
+a JUnit report per platform and Neovim version. CI runs `make lint` without
+root privileges using Luacheck 1.2.0 and checks formatting with StyLua 2.6.0.
+Validate workflow edits with `actionlint`. The fork does not upload the
+upstream package to LuaRocks.
