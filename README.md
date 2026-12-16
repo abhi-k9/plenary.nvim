@@ -227,6 +227,25 @@ if help_file:is_file() then
 end
 ```
 
+### Which path does an operation use?
+
+A relative Path binds to the working directory on first resolution or I/O.
+Children joined to a resolved Path inherit that base. A fresh relative Path
+uses the working directory in effect when you first resolve it.
+
+Filesystem calls pass components such as `link/..` to the OS in order. On
+POSIX the parent is reached **after** following the link. A missing middle
+directory can fail even if removing it and the following `..` would produce
+an existing name. Missing leaves still work for creation.
+
+- `p:normalize(cwd)` returns a lexical display string and leaves `p` intact.
+  `p:make_relative(cwd)` explicitly rewrites the name in place.
+- `p:absolute()` resolves existing relative paths, including their final
+  symlink. Absolute paths keep the final link. On POSIX an intermediate
+  `..` resolves through the preceding components when possible.
+- Use the original Path for `rename` and `rm` to act on the link itself.
+  Reads and writes follow the current target each time.
+
 ### File operations and errors
 
 | Call | Contract |
@@ -239,8 +258,13 @@ end
 | `p:copy { destination = dest, recursive = true }` | Return results keyed by destination Path. Subdirectories contain nested results. Use `override = false` to skip existing files. |
 | `p:rm { recursive = true }` | Remove the named tree. Symlinks, including a link at the root, are unlinked as leaves. A filesystem failure returns `nil, err` and may leave a partially removed tree. |
 
-A relative path's `absolute()` can resolve a symlink to its target. Use
-the original Path for removal or rename so the operation acts on the link.
+For `copy { destination = dest, interactive = true }`, an existing file
+prompts for confirmation. Its result is absent while the prompt is open.
+Only the first answer counts. **Yes** attempts a copy using the names
+captured at the prompt and the contents at confirmation time. **No** and
+cancellation record `false` without touching the destination, even if it
+has since disappeared.
+
 The async callback can run during a fast event. To use editor APIs, schedule
 the callback on the main loop.
 
@@ -263,7 +287,9 @@ Pass one root or a list of roots to scan directories in breadth-first order.
 can bring a descendant back. Search filters apply to individual results.
 
 Both `scan_dir` and `scan_dir_async` accept depth, hidden-file, and search
-filters. The async scanner calls `on_exit(results, cancelled)` once when it
+filters. Relative roots stay anchored to the starting directory even if a
+callback changes the working directory. Results and callbacks retain the
+caller's relative spelling. The async scanner calls `on_exit(results, cancelled)` once when it
 finishes. If a directory cannot be scanned, it continues with the remaining
 directories and reports the error via `on_error(err, path)` when supplied.
 

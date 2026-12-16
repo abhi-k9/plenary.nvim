@@ -13,10 +13,6 @@ local path = names.path
 local clean = names.clean
 local is_uri = names.is_uri
 
-local function concat_paths(...)
-  return table.concat({ ... }, path.sep)
-end
-
 ---@class Path
 ---@field filename string
 ---@field _sep string
@@ -32,25 +28,15 @@ local check_self = function(self)
   return self
 end
 
--- Resolve filesystem-dependent fields on first access. Path construction and
--- joining work even for a filename that has yet to be created.
+-- A relative name binds to its working directory on first use. Cache only
+-- that base, never a resolved leaf. A link may be replaced between calls.
 Path.__index = function(t, k)
-  local raw = rawget(Path, k)
-  if raw then
-    return raw
-  end
-
   if k == "_cwd" then
-    local cwd = uv.fs_realpath "."
+    local cwd = names.working_directory(t.filename)
     t._cwd = cwd
     return cwd
   end
-
-  if k == "_absolute" then
-    local absolute = uv.fs_realpath(t.filename)
-    t._absolute = absolute
-    return absolute
-  end
+  return rawget(Path, k)
 end
 
 Path.__div = function(self, other)
@@ -92,9 +78,12 @@ function Path:new(...)
   end
 
   local sep = path.sep
-  local path_string
+  local path_string, base
   if type(path_input) == "table" then
     sep = path_input.sep or path.sep
+    if Path.is_path(path_input[1]) then
+      base = rawget(path_input[1], "_cwd")
+    end
     local path_objs = {}
     for _, v in ipairs(path_input) do
       if Path.is_path(v) then
@@ -113,6 +102,7 @@ function Path:new(...)
 
   local obj = {
     filename = path_string,
+    _cwd = base,
 
     _sep = sep,
   }
@@ -123,7 +113,10 @@ function Path:new(...)
 end
 
 function Path:_fs_filename()
-  return self:absolute() or self.filename
+  if names.is_absolute(self.filename, path.sep) then
+    return names.native(self.filename)
+  end
+  return names.anchor(self.filename, self._cwd)
 end
 
 function Path:_stat()
@@ -132,16 +125,17 @@ function Path:_stat()
 end
 
 function Path:joinpath(...)
-  return Path:new(self.filename, ...)
+  return Path:new(self, ...)
 end
 
---- Return a normalized absolute name. For a missing relative path, build it from the working directory.
+--- Existing relative names resolve their final link. For absolute names,
+--- keep the final entry, even when a parent step crosses a directory link.
 function Path:absolute()
   if self:is_absolute() then
-    return names.normalize(self.filename, self._cwd)
-  else
-    return names.normalize(self._absolute or table.concat({ self._cwd, self.filename }, self._sep), self._cwd)
+    return names.absolute(self.filename, rawget(self, "_cwd"))
   end
+  local name = self:_fs_filename()
+  return uv.fs_realpath(name) or names.absolute(name, self._cwd)
 end
 
 function Path:exists()
@@ -158,9 +152,9 @@ function Path:expand()
   if string.find(self.filename, "~") then
     expanded = string.gsub(self.filename, "^~", uv.os_homedir())
   elseif string.find(self.filename, "^%.") then
-    expanded = uv.fs_realpath(self.filename)
+    expanded = uv.fs_realpath(self:_fs_filename())
     if expanded == nil then
-      expanded = vim.fn.fnamemodify(self.filename, ":p")
+      expanded = vim.fn.fnamemodify(self:_fs_filename(), ":p")
     end
   elseif string.find(self.filename, "%$") then
     local rep = string.match(self.filename, "([^%$][^/]*)")
@@ -176,49 +170,40 @@ function Path:expand()
   return expanded and expanded or error "Path not valid"
 end
 
-local function relative_comparison_path(name)
-  if path.sep == "\\" then
-    local native = name:gsub("/", path.sep)
-    -- clean collapses doubled separators. Retain the initial UNC pair.
-    if native:sub(1, 2) == [[\\]] then
-      return path.sep .. clean(native)
-    end
-    return clean(native)
+local function relative_name(name, cwd)
+  if is_uri(name) then
+    return name
   end
-  return clean(name)
+  local filename = clean(names.native(name))
+  cwd = clean(names.native(cwd))
+  if filename == cwd then
+    return "."
+  end
+  if cwd:sub(-1) ~= path.sep then
+    cwd = cwd .. path.sep
+  end
+  if filename:sub(1, #cwd) == cwd then
+    return filename:sub(#cwd + 1)
+  end
+  if path.sep == "\\" and name:find("/", 1, true) then
+    return name
+  end
+  return filename
 end
 
---- Strip a matching directory prefix in place and return the resulting filename.
---- Compare whole path components so a base named `src` cannot trim `src-old`.
+--- Strip a matching directory prefix in place. Compare whole components so
+--- a base named 'src' cannot trim 'src-old'.
 function Path:make_relative(cwd)
-  if is_uri(self.filename) then
-    return self.filename
-  end
-
-  local filename = relative_comparison_path(self.filename)
-  cwd = relative_comparison_path(F.if_nil(cwd, self._cwd, cwd))
-  if filename == cwd then
-    self.filename = "."
-  else
-    if cwd:sub(-1) ~= path.sep then
-      cwd = cwd .. path.sep
-    end
-    if filename:sub(1, #cwd) == cwd then
-      self.filename = filename:sub(#cwd + 1)
-    elseif path.sep == "/" or not self.filename:find("/", 1, true) then
-      self.filename = filename
-    end
-  end
-
+  self.filename = relative_name(self.filename, cwd or self._cwd)
   return self.filename
 end
 
+--- Format a display string without changing the name used by later I/O.
 function Path:normalize(cwd)
   if is_uri(self.filename) then
     return self.filename
   end
-
-  self:make_relative(cwd)
+  local filename = relative_name(self.filename, cwd or self._cwd)
 
   -- Substitute home directory w/ "~"
   -- string.gsub is not useful here because usernames with dashes at the end
@@ -227,12 +212,12 @@ function Path:normalize(cwd)
   if string.sub(path.home, -1) ~= path.sep then
     home = home .. path.sep
   end
-  local start, finish = string.find(self.filename, home, 1, true)
+  local start, finish = string.find(filename, home, 1, true)
   if start == 1 then
-    self.filename = "~" .. path.sep .. string.sub(self.filename, (finish + 1), -1)
+    filename = "~" .. path.sep .. string.sub(filename, (finish + 1), -1)
   end
 
-  return names.normalize(clean(self.filename), self._cwd)
+  return names.normalize(clean(filename), self._cwd)
 end
 
 local function shorten_len(filename, len, exclude)
@@ -323,66 +308,18 @@ end
 
 function Path:mkdir(opts)
   opts = opts or {}
-
-  local mode = opts.mode or 448 -- 0700 -> decimal
-  local parents = F.if_nil(opts.parents, false, opts.parents)
-  local exists_ok = F.if_nil(opts.exists_ok, true, opts.exists_ok)
-
-  local exists = self:exists()
-  if not exists_ok and exists then
-    error("FileExistsError:" .. self:absolute())
-  end
-
-  -- fs_mkdir returns nil if folder exists
-  if not uv.fs_mkdir(self:_fs_filename(), mode) and not exists then
-    if parents then
-      local dirs = self:_split()
-      local processed = ""
-      for _, dir in ipairs(dirs) do
-        if dir ~= "" then
-          local joined = concat_paths(processed, dir)
-          if processed == "" and self._sep == "\\" then
-            joined = dir
-          end
-          local stat = uv.fs_stat(joined) or {}
-          if stat.type == "file" then
-            error(string.format("%s is a regular file so we can't mkdir it", joined))
-          elseif stat.type == "directory" then
-            processed = joined
-          else
-            if uv.fs_mkdir(joined, mode) then
-              processed = joined
-            else
-              error("We couldn't mkdir: " .. joined)
-            end
-          end
-        end
-      end
-    else
-      error "FileNotFoundError"
-    end
-  end
-
-  return true
+  return files.mkdir(self:_fs_filename(), opts.mode or 448, opts.parents, opts.exists_ok ~= false)
 end
 
--- Mutations act on the directory entry itself. Path:absolute() may have
--- cached the target of a relative symlink, so never use it for these operations.
+-- Remove trailing separators so a final directory link remains a link for
+-- lstat/unlink. Validate the entry before adding the cwd prefix.
 local function entry_name(p)
-  local name = p.filename
-  if path.sep == "\\" then
-    name = name:gsub("/", "\\")
-  end
-  if name == "" or name:match "^/+$" or name:match "^%a:[\\/]*$" then
-    error "Expected a file or directory name"
-  end
-  name = name:gsub(path.sep .. "+$", "")
-  local last = name:match("[^" .. path.sep .. "]+$")
+  local name = names.native(p.filename)
+  assert(name ~= "" and not names.is_root(name), "Expected a named directory entry")
+  local entry = p:_fs_filename():gsub(path.sep .. "+$", "")
+  local last = entry:match("[^" .. path.sep .. "]+$")
   assert(last and last ~= "." and last ~= "..", "Expected a named directory entry")
-  if not names.is_absolute(name, path.sep) then
-    name = concat_paths(p._cwd, name)
-  end
-  return name
+  return entry
 end
 
 function Path:rmdir()
@@ -403,7 +340,7 @@ function Path:rename(opts)
 
   local ok, err = uv.fs_rename(entry_name(self), target)
   if ok then
-    self.filename, self._cwd, self._absolute = dest.filename, dest._cwd, nil
+    self.filename, self._cwd = dest.filename, rawget(dest, "_cwd")
   end
   return ok, err
 end
@@ -424,31 +361,34 @@ end
 function Path:copy(opts)
   assert(opts.destination, "A copy destination is required")
   local dest = Path:new(opts.destination)
-  -- success is true in case file is copied, false otherwise
+  local source, target = self:_fs_filename(), dest:_fs_filename()
   local success = {}
   if not self:is_dir() then
     if opts.interactive and dest:exists() then
-      vim.ui.select(
-        { "Yes", "No" },
-        { prompt = string.format("Overwrite existing %s?", dest:absolute()) },
-        function(_, idx)
-          success[dest] = uv.fs_copyfile(self:absolute(), dest:absolute(), { excl = idx ~= 1 }) or false
+      -- The selector may answer after a chdir or a Path mutation. Capture
+      -- both names now and consume the first answer, including cancellation.
+      local answered = false
+      vim.ui.select({ "Yes", "No" }, { prompt = string.format("Overwrite existing %s?", target) }, function(item, idx)
+        if answered then
+          return
         end
-      )
+        answered = true
+        success[dest] = item == "Yes" and idx == 1 and uv.fs_copyfile(source, target) or false
+      end)
     else
-      -- nil: not overriden if `override = false`
-      success[dest] = uv.fs_copyfile(self:absolute(), dest:absolute(), { excl = opts.override == false }) or false
+      success[dest] = uv.fs_copyfile(source, target, { excl = opts.override == false }) or false
     end
     return success
   end
-  -- dir
+  -- Scan the anchored source. Joins inherit the destination base while
+  -- retaining the caller-facing spelling of keys in the result table.
   if opts.recursive then
     dest:mkdir {
       parents = F.if_nil(opts.parents, false, opts.parents),
       exists_ok = F.if_nil(opts.exists_ok, true, opts.exists_ok),
     }
     local scan = require "plenary.scandir"
-    local data = scan.scan_dir(self.filename, {
+    local data = scan.scan_dir(source, {
       respect_gitignore = F.if_nil(opts.respect_gitignore, false, opts.respect_gitignore),
       hidden = F.if_nil(opts.hidden, true, opts.hidden),
       depth = 1,
@@ -472,25 +412,23 @@ end
 function Path:touch(opts)
   opts = opts or {}
 
-  local mode = opts.mode or 420
-  local parents = F.if_nil(opts.parents, false, opts.parents)
-
+  local name = self:_fs_filename()
   if self:exists() then
     local new_time = os.time()
-    uv.fs_utime(self:_fs_filename(), new_time, new_time)
+    assert(uv.fs_utime(name, new_time, new_time))
     return
   end
 
-  if parents then
-    Path:new(self:parent()):mkdir { parents = true }
+  if opts.parents then
+    local parent = names.parent(name)
+    if parent then
+      files.mkdir(parent, 448, true, true)
+    end
   end
 
-  local fd = uv.fs_open(self:_fs_filename(), "w", mode)
-  if not fd then
-    error("Could not create file: " .. self:_fs_filename())
-  end
-  uv.fs_close(fd)
-
+  -- If another writer created the file after stat, never truncate it.
+  local fd = assert(uv.fs_open(name, "a", opts.mode or 420))
+  assert(uv.fs_close(fd))
   return true
 end
 
@@ -516,29 +454,23 @@ function Path:_split()
   return vim.split(self:absolute(), self._sep)
 end
 
-local _get_parent = (function()
-  local formatted = string.format("^(.+)%s[^%s]+", path.sep, path.sep)
-  return function(abs_path)
-    local parent = abs_path:match(formatted)
-    if parent ~= nil and not parent:find(path.sep) then
-      return parent .. path.sep
-    end
-    return parent
-  end
-end)()
-
 function Path:parent()
-  return Path:new(_get_parent(self:absolute()) or path.root(self:absolute()))
+  local name = self:absolute()
+  return Path:new(names.parent(name) or path.root(name))
 end
 
 function Path:parents()
   local results = {}
   local cur = self:absolute()
   repeat
-    cur = _get_parent(cur)
-    table.insert(results, cur)
+    cur = names.parent(cur)
+    if cur then
+      table.insert(results, cur)
+    end
   until not cur
-  table.insert(results, path.root(self:absolute()))
+  if #results == 0 then
+    results[1] = path.root(self:absolute())
+  end
   return results
 end
 
@@ -619,18 +551,21 @@ function Path:readbyterange(offset, length)
 end
 
 function Path:find_upwards(filename)
-  local folder = Path:new(self)
-  local root = path.root(folder:absolute())
-
-  while true do
-    local p = folder:joinpath(filename)
-    if p:exists() then
-      return p
+  local folder = self
+  while folder do
+    local candidate = folder:joinpath(filename)
+    if candidate:exists() then
+      return candidate
     end
-    if folder:absolute() == root then
+    local name = folder:_fs_filename()
+    -- Walk real ancestors where possible, including through alias/.. .
+    -- A missing starting leaf can still have an existing parent.
+    local resolved = uv.fs_realpath(name) or name
+    if resolved == path.root(resolved) then
       break
     end
-    folder = folder:parent()
+    local parent = names.parent(resolved)
+    folder = parent and Path:new(parent)
   end
   return nil
 end
