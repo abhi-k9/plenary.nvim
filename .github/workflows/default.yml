@@ -4,12 +4,20 @@ on:
   pull_request:
   push:
     branches: [master]
-    tags: ['**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   run_tests:
     name: tests (${{ matrix.os }}, ${{ matrix.neovim }})
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix:
@@ -20,12 +28,14 @@ jobs:
             neovim: v0.13.0
           - os: ubuntu-latest
             neovim: nightly
-          - os: macos-latest
+          - os: macos-26-intel
             neovim: stable
           - os: windows-latest
             neovim: stable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
       - name: Make Windows test utilities available
         if: runner.os == 'Windows'
         shell: bash
@@ -35,11 +45,11 @@ jobs:
           if ! command -v unzip >/dev/null; then
             choco install unzip --yes --no-progress
           fi
-      - uses: rhysd/action-setup-vim@v1
+      - uses: rhysd/action-setup-vim@6bdd3f21930f4d3603cae241f2addd0df566dad8 # v1
         with:
           version: ${{ matrix.neovim }}
           neovim: true
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.12'
       - name: Run tests
@@ -48,35 +58,28 @@ jobs:
           nvim --version
           nvim --headless --noplugin -u scripts/minimal.vim \
             -c "PlenaryBustedDirectory tests/plenary/ {minimal_init = 'tests/minimal_init.vim', sequential = true, junit = 'test-results.xml'}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
           name: test-results-${{ matrix.os }}-${{ matrix.neovim }}
           path: test-results.xml
 
-  stylua:
-    name: stylua
-    runs-on: ubuntu-22.04
+  checks:
+    name: StyLua and Luacheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
-      - uses: JohnnyMorganz/stylua-action@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          version: latest
-          # CLI arguments
-          args: --color always --check .
-
-  luacheck:
-    name: Luacheck
-    runs-on: ubuntu-22.04
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Prepare
+          persist-credentials: false
+      - uses: JohnnyMorganz/stylua-action@76fd70c03e6340ceaf673366712db9b20560b402 # v5
+        with:
+          token: ${{ github.token }}
+          version: v2.6.0
+          args: --check .
+      - name: Check Lua sources
         run: |
-          sudo apt-get update
-          sudo apt-get install -y luarocks
-          sudo luarocks install luacheck
-
-      - name: Lint
-        run: sudo make lint
+          curl -fsSL --retry 3 https://github.com/lunarmodules/luacheck/releases/download/v1.2.0/luacheck -o "$RUNNER_TEMP/luacheck"
+          echo "d68da17fca0697d9e2fb04201f3884abd259fa558b3a449bccaed47f1390defc  $RUNNER_TEMP/luacheck" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/luacheck"
+          PATH="$RUNNER_TEMP:$PATH" make lint
