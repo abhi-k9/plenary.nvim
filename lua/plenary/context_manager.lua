@@ -10,34 +10,43 @@ function context_manager.with(obj, callable)
     obj = coroutine.create(obj)
   end
 
+  local context, release
   if type(obj) == "thread" then
-    local ok, context = coroutine.resume(obj)
-    assert(ok, "Should have yielded in coroutine.")
-
-    local succeeded, result = pcall(callable, context)
-
-    -- Resume past the resource yield even if callable failed. Its error can
-    -- be raised after the generator has had a chance to release the resource.
-    local done, _ = coroutine.resume(obj)
-    assert(done, "Should be done")
-
-    local no_other = not coroutine.resume(obj)
-    assert(no_other, "Should not yield anymore, otherwise that would make things complicated")
-
-    assert(succeeded, result)
-    return result
+    local ok
+    ok, context = coroutine.resume(obj)
+    if not ok then
+      error("Should have yielded in coroutine. " .. tostring(context), 0)
+    end
+    assert(coroutine.status(obj) == "suspended", "Should have yielded in coroutine.")
+    release = function()
+      local done, err = coroutine.resume(obj)
+      if not done then
+        error("Should be done. " .. tostring(err), 0)
+      end
+      -- Inspect the state without running any code after an invalid second yield.
+      assert(coroutine.status(obj) == "dead", "Should not yield anymore, otherwise that would make things complicated")
+    end
   else
     assert(obj.enter)
     assert(obj.exit)
-
-    -- TODO: Callable can be string for vimL function or a lua callable
-    local context = obj:enter()
-    local succeeded, result = pcall(callable, context)
-    obj:exit()
-
-    assert(succeeded, result)
-    return result
+    context = obj:enter()
+    release = function()
+      obj:exit()
+    end
   end
+
+  -- Release exactly once after acquisition. Keep both diagnostics if releasing
+  -- the resource fails while unwinding an error from the callback.
+  local succeeded, result = pcall(callable, context)
+  local released, err = pcall(release)
+  if not succeeded and not released then
+    error(tostring(result) .. "\nCleanup failed: " .. tostring(err), 0)
+  elseif not succeeded then
+    error(result, 0)
+  elseif not released then
+    error(err, 0)
+  end
+  return result
 end
 
 --- @param filename string|table -- If string, used as io.open(filename)

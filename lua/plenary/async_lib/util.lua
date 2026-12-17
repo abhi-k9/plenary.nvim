@@ -81,6 +81,10 @@ end)
 ---@param future Future
 ---@return Future
 M.protected = async(function(future)
+  if a._is_coroutine(future) then
+    -- LuaJIT keeps this pcall active across yields, including timer callbacks.
+    return pcall(await, future)
+  end
   local tx, rx = M.channel.oneshot()
 
   local stat, ret = pcall(future, tx)
@@ -106,16 +110,16 @@ M.block_on = function(future, timeout)
   end)
 
   local function check()
-    if stat == false then
-      error("Blocking on future failed " .. tbl.unpack(ret))
-    end
-    return stat == true
+    return stat ~= nil
   end
 
   if not vim.wait(timeout or 2000, check, 20, false) then
     error "Blocking on future timed out or was interrupted"
   end
 
+  if not stat then
+    error("Blocking on future failed " .. tostring(ret[1]), 0)
+  end
   return tbl.unpack(ret)
 end
 

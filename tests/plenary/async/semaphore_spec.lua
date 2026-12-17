@@ -1,3 +1,4 @@
+-- luacheck: read globals a
 require("plenary.async").tests.add_to_env()
 local Semaphore = a.control.Semaphore
 
@@ -8,7 +9,7 @@ describe("semaphore", function()
     local status = pcall(Semaphore.new, -1)
     eq(status, false)
 
-    local status = pcall(Semaphore.new)
+    status = pcall(Semaphore.new)
     eq(status, false)
   end)
 

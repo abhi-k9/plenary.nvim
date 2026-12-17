@@ -68,18 +68,30 @@ M.join = function(async_fns)
   for i, async_fn in ipairs(async_fns) do
     assert(type(async_fn) == "function", "type error :: future must be function")
 
-    local cb = function(...)
+    -- A child can throw long after run returns. Send the first failure back
+    -- to the waiting coroutine, and ignore late completions from its siblings.
+    local cb = function(ok, ...)
+      if done == len then
+        return
+      end
+      if not ok then
+        done = len
+        return tx(false, ...)
+      end
       results[i] = { ... }
       done = done + 1
       if done == len then
-        tx()
+        tx(true)
       end
     end
 
-    a.run(async_fn, cb)
+    a.run(M.protected(async_fn), cb)
   end
 
-  rx()
+  local ok, err = rx()
+  if not ok then
+    error(err, 0)
+  end
 
   return results
 end
@@ -111,10 +123,16 @@ end, 2)
 M.race = function(funcs)
   local async_functions = vim.tbl_map(function(func)
     return function(callback)
-      a.run(func, callback)
+      a.run(M.protected(func), callback)
     end
   end, funcs)
-  return M.run_first(async_functions)
+  local function result(ok, ...)
+    if not ok then
+      error((...), 0)
+    end
+    return ...
+  end
+  return result(M.run_first(async_functions))
 end
 
 M.run_all = function(async_fns, callback)

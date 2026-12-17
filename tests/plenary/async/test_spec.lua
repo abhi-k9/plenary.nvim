@@ -1,3 +1,4 @@
+-- luacheck: read globals a
 require("plenary.async").tests.add_to_env()
 
 -- Each group shares a counter across its cases so hook timing is visible

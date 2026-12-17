@@ -1,3 +1,4 @@
+-- luacheck: read globals a
 require("plenary.async").tests.add_to_env()
 local channel = a.control.channel
 local eq = assert.are.same
@@ -49,10 +50,10 @@ describe("channel", function()
       local res = rx()
       eq(res, false)
 
-      local stat, ret = apcall(rx)
-      eq(stat, false)
-      local stat, ret = apcall(rx)
-      eq(stat, false)
+      for _ = 1, 2 do
+        local stat = apcall(rx)
+        eq(stat, false)
+      end
     end)
 
     a.it("should work when sending a nil value", function()
@@ -63,14 +64,14 @@ describe("channel", function()
       local res = rx()
       eq(res, nil)
 
-      local stat, ret = apcall(rx)
-      eq(stat, false)
-      local stat, ret = apcall(rx)
-      eq(stat, false)
+      for _ = 1, 2 do
+        local stat = apcall(rx)
+        eq(stat, false)
+      end
     end)
 
     a.it("should error when sending mulitple times", function()
-      local tx, rx = channel.oneshot()
+      local tx = channel.oneshot()
 
       tx()
       local stat = pcall(tx)
@@ -192,7 +193,7 @@ describe("channel", function()
       local counter = 0
 
       a.run(function()
-        for i = 1, 3 do
+        for _ = 1, 3 do
           rx.recv()
           counter = counter + 1
         end

@@ -1,7 +1,7 @@
+-- luacheck: read globals a
 require("plenary.async").tests.add_to_env()
 local block_on = a.util.block_on
 local eq = assert.are.same
-local id = a.util.id
 
 describe("async await util", function()
   describe("block_on", function()
@@ -104,4 +104,22 @@ describe("async block_on", function()
       )
     )
   end)
+end)
+
+describe("async failures", function()
+  for _, name in ipairs { "join", "race" } do
+    it("returns the original deferred " .. name .. " error to block_on", function()
+      local err = {}
+      local ok, result = pcall(block_on, function()
+        a.util[name] {
+          function()
+            a.util.sleep(5)
+            error(err, 0)
+          end,
+        }
+      end, 500)
+      assert.is_false(ok)
+      assert.are.equal(err, result)
+    end)
+  end
 end)
