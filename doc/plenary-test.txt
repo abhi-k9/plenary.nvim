@@ -50,8 +50,14 @@ Both commands accept an optional Lua table as their second argument:
 Unless `init` is given, the neovim instance is run with the `--noplugin`
 argument.
 
-The exit code is 0 for success and 1 for fail, so you can use it easily in
-a `Makefile`.
+Headless commands exit with 0 on success and 1 on failure. A premature
+exit without a completed spec fails even when the child exits with 0.
+A failed before_each skips the test body. All after_each hooks still run.
+
+The harness owns each child's temporary directory. On timeout it stops the
+child's process group on POSIX or uses taskkill /T /F on Windows, then waits
+briefly for exit and stream cleanup. Specs must clean up helpers they launch
+in independent sessions. See TESTS_README.md for isolation and report details.
 
 
 

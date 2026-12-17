@@ -172,7 +172,17 @@ A synchronous wait that exceeds its timeout raises an error. If a process
 must also stop, cancel it and wait for its exit callback.
 Call `job:cancel()` to send SIGTERM to a running process. Pass a signal name or
 number to use a different signal. It returns true when the signal is sent.
-The regular `on_exit(job, code, signal)` callback runs once the child exits.
+The regular `on_exit(job, code, signal)` callback runs after child exit and
+stream completion. A terminating signal counts as failure even if the exit
+code is zero. If a process ignores SIGTERM, `job:cancel("sigkill")` can
+escalate. Cancellation targets the job's own process. `job:shutdown()` closes
+its handles without signalling it.
+
+Wait for completion before reusing a Job. A second start while the process
+is active raises an error. `Job.chain(...)` installs one continuation per
+run. Explicit callbacks added with `job:after(fn)` persist across runs.
+A synchronous waiter receives callback exceptions after cleanup. If you
+supply an existing stdin pipe as `writer`, you own its closure.
 
 ### plenary.log
 
