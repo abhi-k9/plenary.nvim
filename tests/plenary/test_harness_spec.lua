@@ -17,7 +17,7 @@ local function run(command, env)
       -- makes a command that unexpectedly returns visible to the parent test.
       "99cq",
     }, { env = env, text = true })
-    :wait()
+    :wait(15000)
   return result.code, result.stdout .. result.stderr
 end
 
@@ -109,5 +109,137 @@ assert "cannot load & run" in root.find(".//error").text]],
     assert.is_truthy(output:find("Timed out running", 1, true))
     local xml = table.concat(vim.fn.readfile(report), "\n")
     assert.is_truthy(xml:find('errors="1"', 1, true))
+  end)
+
+  for _, sequential in ipairs { true, false } do
+    it("stops descendants and cleans up child temp files (sequential=" .. tostring(sequential) .. ")", function()
+      -- This helper has a bounded lifetime even on a broken runner. A surviving
+      -- process acknowledges a release file created only after the harness exits.
+      local python = vim.fn.executable "python3" == 1 and "python3" or "python"
+      local script = root .. "/watch.py"
+      vim.fn.writefile({
+        "import pathlib, time",
+        "here = pathlib.Path(__file__).parent",
+        "(here / 'ready').touch()",
+        "for _ in range(500):",
+        "    if (here / 'release').exists():",
+        "        (here / 'survived').touch()",
+        "        break",
+        "    time.sleep(.01)",
+      }, script)
+      vim.fn.writefile({
+        "local root = " .. vim.inspect(root),
+        "local tmp = vim.env.TMPDIR",
+        "vim.fn.writefile({tmp or ''}, root .. '/tmp')",
+        "assert(vim.uv.spawn(" .. vim.inspect(python) .. ", { args = { root .. '/watch.py' } }, function() end))",
+        "vim.wait(8000)",
+      }, file)
+      vim.fn.writefile({
+        "local root = " .. vim.inspect(root),
+        [[it("finishes independently", function()]],
+        [[  assert.are.equal("1500", vim.env.PLENARY_TEST_TIMEOUT)]],
+        [[  vim.fn.writefile({vim.env.TMPDIR}, root .. "/sibling")]],
+        [[end)]],
+      }, root .. "/z_spec.lua")
+      local code, output =
+        run("PlenaryBustedDirectory " .. root .. " { timeout = 1500, sequential = " .. tostring(sequential) .. " }")
+      eq(1, code, output)
+      assert.is_truthy(output:find("Timed out running", 1, true))
+      eq(1, vim.fn.filereadable(root .. "/ready"), output)
+      vim.fn.writefile({}, root .. "/release")
+      assert.is_false(vim.wait(400, function()
+        return vim.fn.filereadable(root .. "/survived") == 1
+      end, 10))
+      local tmp = vim.fn.readfile(root .. "/tmp")[1]
+      assert.is_truthy(tmp and tmp ~= "" and tmp ~= vim.env.TMPDIR)
+      eq(0, vim.fn.isdirectory(tmp))
+      local sibling = vim.fn.readfile(root .. "/sibling")[1]
+      assert.is_truthy(sibling and sibling ~= tmp)
+      eq(0, vim.fn.isdirectory(sibling))
+    end)
+  end
+
+  it("fails if a child exits successfully before Busted finishes", function()
+    vim.fn.writefile({ [[vim.cmd "qa!"]] }, file)
+    eq(1, run("PlenaryBustedFile " .. file))
+  end)
+
+  it("honors keep_going after an incomplete spec", function()
+    vim.fn.writefile({ [[vim.cmd "qa!"]] }, file)
+    local marker = root .. "/later"
+    vim.fn.writefile({ "vim.fn.writefile({}, " .. vim.inspect(marker) .. ")" }, root .. "/z_spec.lua")
+    eq(1, run("PlenaryBustedDirectory " .. root .. " { sequential = true, keep_going = false }"))
+    eq(0, vim.fn.filereadable(marker))
+    eq(1, run("PlenaryBustedDirectory " .. root .. " { sequential = true }"))
+    eq(1, vim.fn.filereadable(marker))
+  end)
+
+  it("keeps braces in existing directory names and refuses wildcard substitutions", function()
+    local dir = root .. "/[%$#] {suite}"
+    vim.fn.mkdir(dir)
+    vim.fn.writefile({ "error('literal directory')" }, dir .. "/literal_spec.lua")
+    local code, output = run("PlenaryBustedDirectory " .. dir)
+    eq(1, code, output)
+    assert.is_truthy(output:find("literal directory", 1, true))
+    local status, log = run("PlenaryBustedDirectory " .. dir .. " { sequential = true }")
+    eq(1, status)
+    assert.is_truthy(log:find("literal directory", 1, true))
+    vim.fn.writefile({ "it('ok', function() end)" }, file)
+    eq(1, run("PlenaryBustedFile " .. root .. "/[n]amed_spec.lua"))
+  end)
+
+  it("runs remaining cleanup and sibling tests after hook errors", function()
+    vim.fn.writefile({
+      [[describe("hooks", function()]],
+      [[  local count = 0]],
+      [[  before_each(function() if count == 0 then error("setup failed") end end)]],
+      [[  after_each(function() if count == 0 then error("teardown failed") end end)]],
+      [[  after_each(function() count = count + 1 end)]],
+      [[  it("broken", function() error("unexpected body") end)]],
+      [[  it("sibling", function() assert.are.equal(1, count) end)]],
+      [[end)]],
+    }, file)
+    local code, output = run("PlenaryBustedFile " .. file .. " { junit = " .. vim.inspect(report) .. " }")
+    eq(1, code, output)
+    local xml = table.concat(vim.fn.readfile(report), "\n")
+    for _, text in ipairs { "setup failed", "teardown failed", "hooks sibling" } do
+      assert.is_truthy(xml:find(text, 1, true), xml)
+    end
+    assert.is_falsy(xml:find("unexpected body", 1, true))
+  end)
+
+  it("reports failures after resuming a spec from a fast event", function()
+    vim.fn.writefile({
+      [[local co = coroutine.running()]],
+      [[local timer = vim.uv.new_timer()]],
+      [[timer:start(1, 0, function() timer:close() assert(coroutine.resume(co)) end)]],
+      [[coroutine.yield()]],
+      [[it("resumed", function() error("resumed failure") end)]],
+    }, file)
+    local code, output =
+      run("PlenaryBustedFile " .. file .. " { timeout = 2000, junit = " .. vim.inspect(report) .. " }")
+    eq(1, code, output)
+    local xml = table.concat(vim.fn.readfile(report), "\n")
+    assert.is_truthy(xml:find("resumed failure", 1, true), xml)
+  end)
+
+  it("rejects missing or throwing initializers before running the spec", function()
+    local init = root .. "/init.lua"
+    local marker = root .. "/ran"
+    vim.fn.writefile({ "vim.fn.writefile({}, " .. vim.inspect(marker) .. ")" }, file)
+    local command = "PlenaryBustedFile " .. file .. " { minimal_init = " .. vim.inspect(init) .. " }"
+    eq(1, run(command))
+    vim.fn.writefile({ [[error("broken initializer")]] }, init)
+    local code, output = run(command)
+    eq(1, code, output)
+    assert.is_truthy(output:find("broken initializer", 1, true))
+    eq(0, vim.fn.filereadable(marker))
+  end)
+
+  it("fails malformed headless commands and spawn failures", function()
+    vim.fn.writefile({ "it('ok', function() end)" }, file)
+    eq(1, run("PlenaryBustedFile " .. file .. " { timeout = -1 }"))
+    eq(1, run("PlenaryBustedFile " .. file .. " { filter = }"))
+    eq(1, run("PlenaryBustedDirectory " .. root .. " { nvim_cmd = 'missing-test-nvim' }"))
   end)
 end)

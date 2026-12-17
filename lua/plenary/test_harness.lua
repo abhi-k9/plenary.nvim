@@ -12,6 +12,7 @@ local headless = require("plenary.nvim_meta").is_headless
 local plenary_dir = vim.fn.fnamemodify(debug.getinfo(1).source:match "@?(.*[/\\])", ":p:h:h:h")
 
 local harness = {}
+local windows = vim.fn.has "win32" == 1
 
 local print_output = vim.schedule_wrap(function(_, ...)
   for _, v in ipairs { ... } do
@@ -34,15 +35,68 @@ local get_nvim_output = function(job_id)
 end
 
 local function command_args(command)
-  -- Ex passes one string. Match the trailing Lua options table first so a path
-  -- containing spaces stays intact. Expand editor shortcuts such as % on a miss.
+  -- Prefer a literal existing name, even if it ends in something that looks
+  -- like an options table. Never expand a missing path into a different spec.
+  if uv.fs_stat(command) then
+    return command
+  end
   local pathname, options = command:match "^(.-)%s+({.*})%s*$"
+  -- An existing directory may itself contain a space followed by a brace.
+  -- Prefer that prefix over interpreting part of its name as executable Lua.
+  if options then
+    for start, brace in command:gmatch "()%s+(){" do
+      local prefix = command:sub(1, start - 1)
+      if uv.fs_stat(prefix) then
+        pathname, options = prefix, command:sub(brace)
+      end
+    end
+  end
   local opts = options and assert(loadstring("return " .. options))() or nil
   pathname = pathname or command
   if not uv.fs_stat(pathname) then
-    pathname = vim.fn.expand(pathname)
+    if pathname:match "^[%%#<]" then
+      pathname = vim.fn.expand(pathname)
+    else
+      pathname = pathname:gsub("\\ ", " ")
+      if pathname:match "^~[/\\]" then
+        pathname = uv.os_homedir() .. pathname:sub(2)
+      end
+    end
   end
   return pathname, opts
+end
+
+-- Only harness children own a new POSIX session. A negative PID targets that
+-- group, including ordinary grandchildren, without signalling the editor.
+local function terminate(job)
+  local pid = job:pid()
+  if not pid or pid <= 1 or job.is_shutdown then
+    return
+  end
+  if windows then
+    -- Windows has no killpg. Ask the system utility to walk the live tree.
+    -- Avoid targeting a recycled PID after the process exit notification.
+    if job._run and job._run.code == nil then
+      local ok, result = pcall(function()
+        local taskkill = vim.env.SystemRoot .. "\\System32\\taskkill.exe"
+        return vim.system({ taskkill, "/PID", tostring(pid), "/T", "/F" }):wait(2000)
+      end)
+      if ok and result.code == 0 then
+        return
+      end
+    end
+  elseif job.detached and uv.kill(-pid, "sigkill") then
+    return
+  end
+  job:cancel "sigkill"
+end
+
+local function read_results(path)
+  local result = vim.json.decode(table.concat(vim.fn.readfile(path), "\n"))
+  for _, key in ipairs { "pass", "fail", "pending", "errs" } do
+    assert(vim.islist(result[key]))
+  end
+  return result
 end
 
 local function error_suite(file, message)
@@ -81,6 +135,7 @@ local function test_paths(paths, opts)
 
   assert(opts.filter == nil or type(opts.filter) == "string", "filter must be a string")
   assert(opts.junit == nil or type(opts.junit) == "string", "junit must be a path")
+  assert(type(opts.timeout) == "number" and opts.timeout >= 0 and opts.timeout % 1 == 0, "invalid timeout")
   if #paths == 0 then
     return finalize(opts, {}, not opts.allow_empty, "No *_spec.lua files found")
   end
@@ -102,14 +157,15 @@ local function test_paths(paths, opts)
   end
 
   local outputter = headless and print_output or get_nvim_output(res.job_id)
-  -- For a filter or JUnit run, each child writes its own JSON results. The
-  -- parent uses those files to count matches and assemble the combined report.
-  local report_dir
-  if opts.filter or opts.junit then
-    report_dir = vim.fn.tempname()
-    vim.fn.mkdir(report_dir, "p", 448)
+  -- Reserve a private root atomically. The parent owns it even if a killed
+  -- child never has a chance to clean its own temporary files.
+  local root, temp_err = uv.fs_mkdtemp(vim.fn.tempname() .. "-XXXXXX")
+  if not root then
+    return finalize(opts, {}, true, temp_err)
   end
-
+  local env = vim.fn.environ()
+  env.PLENARY_TEST_TIMEOUT = tostring(opts.timeout)
+  local matches = 0
   local attempted = {}
   local failure = false
   local timer
@@ -126,28 +182,12 @@ local function test_paths(paths, opts)
     end
 
     local suites = {}
-    local matches = 0
     for _, job in ipairs(attempted) do
-      local file = job.nvim_busted_path
-      if job.test_error then
-        table.insert(suites, error_suite(file, job.test_error))
-      elseif report_dir then
-        local ok, result = pcall(function()
-          return vim.json.decode(table.concat(vim.fn.readfile(job.test_report), "\n"))
-        end)
-        if ok and type(result) == "table" then
-          table.insert(suites, { file = file, results = result })
-          matches = matches + #result.pass + #result.fail + #result.pending
-        else
-          local message = "No test results from " .. file
-          table.insert(suites, error_suite(file, message))
-          print(message)
-          failure = true
-        end
-      end
+      table.insert(suites, job.test_suite)
     end
-    if report_dir then
-      vim.fn.delete(report_dir, "rf")
+    if vim.fn.delete(root, "rf") ~= 0 then
+      print("Could not remove temporary directory " .. root)
+      failure = true
     end
 
     local message
@@ -165,7 +205,26 @@ local function test_paths(paths, opts)
       return
     end
     job.test_done = true
-    job.test_error = err
+    -- Exit zero alone is ambiguous. An init or spec can quit before Busted
+    -- finishes. Check the completion record before deciding to start a sibling.
+    local file = job.nvim_busted_path
+    if not err then
+      local ok, result = pcall(read_results, job.test_report)
+      if not ok then
+        err = "No test results from " .. file
+      else
+        matches = matches + #result.pass + #result.fail + #result.pending
+        if #result.fail + #result.errs > 0 then
+          failure = true
+        elseif job.code ~= 0 or job.signal ~= 0 then
+          err = "Abnormal exit running " .. file
+        end
+        job.test_suite = { file = file, results = result }
+      end
+    end
+    if err then
+      job.test_suite = error_suite(file, err)
+    end
     remaining = remaining - 1
     failure = failure or err ~= nil or job.code ~= 0 or job.signal ~= 0
     if err then
@@ -174,10 +233,35 @@ local function test_paths(paths, opts)
   end
 
   local function stop_unfinished()
+    local stopping = {}
+    -- Mark all timeouts before driving the event loop. Other jobs may exit
+    -- while taskkill or the final drain is in progress.
     for _, job in ipairs(attempted) do
       if not job.test_done then
-        job:cancel "sigkill"
+        table.insert(stopping, job)
         complete(job, "Timed out running " .. job.nvim_busted_path)
+      end
+    end
+    for _, job in ipairs(stopping) do
+      terminate(job)
+    end
+    -- Wait once for the batch, including exit callbacks and both pipe EOFs.
+    -- A descendant that escaped the group might retain a pipe indefinitely.
+    if
+      not vim.wait(2000, function()
+        for _, job in ipairs(stopping) do
+          if not job.is_shutdown then
+            return false
+          end
+        end
+        return true
+      end, 10)
+    then
+      for _, job in ipairs(stopping) do
+        if not job.is_shutdown then
+          outputter(res.bufnr, "Could not drain " .. job.nvim_busted_path)
+          job:shutdown()
+        end
       end
     end
   end
@@ -186,8 +270,8 @@ local function test_paths(paths, opts)
   for i, p in ipairs(paths) do
     local args = {
       "--headless",
-      "--cmd",
-      "let $PLENARY_TEST_TIMEOUT = " .. vim.inspect(tostring(opts.timeout)),
+      "-i",
+      "NONE",
       "-c",
       "lua vim.opt.runtimepath:append('.') vim.opt.runtimepath:append("
         .. vim.inspect(plenary_dir)
@@ -210,14 +294,16 @@ local function test_paths(paths, opts)
     end
 
     local file = p:absolute()
-    local child_report = report_dir and (report_dir .. "/" .. i .. ".json")
+    local child_report = root .. "/" .. i .. ".json"
+    local tmp = root .. "/" .. i
+    env.TMPDIR, env.TEMP, env.TMP = tmp, tmp, tmp
     table.insert(args, "-c")
     table.insert(
       args,
       string.format(
         'lua require("plenary.busted").run(%s, %s)',
         vim.inspect(file),
-        vim.inspect({ filter = opts.filter, report = child_report }, { newline = " ", indent = "" })
+        vim.inspect({ filter = opts.filter, report = child_report, check_init = true }, { newline = " ", indent = "" })
       )
     )
 
@@ -232,10 +318,15 @@ local function test_paths(paths, opts)
     local job = Job:new {
       command = opts.nvim_cmd,
       args = args,
+      env = env,
+      detached = not windows,
       skip_validation = true,
       on_stdout = output_single,
       on_stderr = output_single,
       on_exit = vim.schedule_wrap(function(j)
+        if j.test_done then
+          return
+        end
         if #paths ~= 1 then
           for _, stream in ipairs { j:stderr_result(), j:result() } do
             for _, line in ipairs(stream) do
@@ -254,7 +345,10 @@ local function test_paths(paths, opts)
     table.insert(attempted, job)
     outputter(res.bufnr, "Scheduling: " .. file)
 
-    local ok, err = pcall(job.start, job)
+    local ok, err = pcall(function()
+      assert(uv.fs_mkdir(tmp, 448))
+      job:start()
+    end)
     if not ok then
       complete(job, tostring(err))
     elseif opts.sequential and not vim.wait(opts.timeout, function()
@@ -320,8 +414,21 @@ function harness.test_directory(directory, opts)
   return test_paths(paths, opts)
 end
 
+local function run_command(run, command)
+  -- A Lua error in -c normally leaves a headless editor waiting for input.
+  local ok, err = pcall(function()
+    run(command_args(command))
+  end)
+  if not ok then
+    if headless then
+      return finalize({}, {}, true, tostring(err))
+    end
+    error(err, 0)
+  end
+end
+
 function harness.test_directory_command(command)
-  return harness.test_directory(command_args(command))
+  return run_command(harness.test_directory, command)
 end
 
 ---@param filepath string
@@ -331,7 +438,7 @@ function harness.test_file(filepath, opts)
 end
 
 function harness.test_file_command(command)
-  return harness.test_file(command_args(command))
+  return run_command(harness.test_file, command)
 end
 
 function harness._find_files_to_run(directory)
