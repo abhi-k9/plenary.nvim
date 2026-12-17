@@ -586,7 +586,7 @@ describe("Path", function()
               for level, dir in ipairs(trg_dirs) do
                 local p = dir:joinpath(file .. "_" .. level .. ".lua")
                 -- file 3 is hidden
-                if not (file == files[3]) then
+                if file ~= files[3] then
                   assert(p:exists())
                 else
                   assert(p:exists() == hidden)
@@ -777,3 +777,10 @@ end)
 -- -- @sideeffect
 -- function TestPath:testMkdir()
 -- end
+
+describe("literal paths", function()
+  it("preserves embedded dollar signs and percent characters during expansion", function()
+    local name = "literal$[name]%#"
+    assert.are.equal(name, Path:new(name):expand())
+  end)
+end)
