@@ -167,6 +167,7 @@ Migrate any numeric reads of `job.pid` to one of these forms.
 | `enable_handlers = false` | Discard both output streams. Recording must also be off, which is the default in this mode. |
 | `maximum_results = n` | Record and deliver up to n lines **per stream**. The child can finish writing excess output without blocking. |
 | `writer` | Supply a string, a list of newline-terminated input lines, a pipe, or another Job. An empty list sends EOF immediately. |
+| `detached = true` | On POSIX the child starts a new session and process group. The caller owns cleanup. See [Detached test helpers](TESTS_README.md#detached-test-helpers). |
 
 A synchronous wait that exceeds its timeout raises an error. If a process
 must also stop, cancel it and wait for its exit callback.
@@ -351,6 +352,11 @@ In the Plenary checkout, run `make test` for the full suite. For a first spec,
 examples of stubs and asynchronous tests, and headless commands, see the
 [testing guide](TESTS_README.md). The command options, including name filters,
 timeouts and JUnit output, are documented in `:help plenary-test-usage`.
+
+**Processes deliberately detached from their owning process tree require
+explicit cleanup by their creator.** Keep test helpers attached by default.
+A hard timeout can stop the test editor before `after_each` runs. See
+`:help plenary-test-processes` for cleanup options.
 
 ### plenary.filetype
 

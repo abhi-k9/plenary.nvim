@@ -66,9 +66,7 @@ stops at the first failure. Parallel mode shares one deadline across the batch.
 The harness sends SIGKILL to the timed-out child's private process group on
 POSIX. On Windows it uses `taskkill /T /F` for the live process tree, with a
 direct kill fallback. It waits briefly for exit and pipe closure before
-removing its temporary files. A separate session or a process that escapes
-the tree can outlive the run. Give synthetic helpers a finite lifetime and
-clean up any explicitly detached jobs in the spec.
+removing its temporary files.
 
 A zero exit before Busted writes its completion record fails the suite, even
 without JUnit. A failed setup skips the test body. Teardowns still run in
@@ -88,6 +86,24 @@ The report records pending cases as skipped tests. An assertion failure
 includes its traceback. Spec loading errors and timeouts appear as errors.
 When changing report formatting, exercise a failing spec and parse the
 actual file. Neovim's line reader can hide invalid bytes in multiline text.
+
+## Detached test helpers
+
+Keep helpers attached unless the test needs to exercise detachment. On POSIX,
+passing `detached = true` to `Job:new()` starts the helper in a new session
+outside the spec's process group. On Windows, the harness can only target
+descendants it can still identify in the live process tree. A helper that
+leaves either scope can outlive a failed run. Its creator is responsible
+for stopping it.
+
+- **Normal completion or assertion failure.** Keep the Job handle. In
+  `after_each`, call `job:cancel()` on a running helper and use a bounded wait
+  such as `job:wait(2000)` to confirm exit. A wait timeout raises an error.
+  Neither a wait timeout nor `job:shutdown()` terminates the process.
+- **Hard timeout.** The harness can kill the spec's Neovim process before
+  any teardown runs. Give the detached helper its own time limit or arrange
+  for a supervisor outside the spec to stop it. If the helper launches more
+  processes, it must also manage their lifetime.
 
 ## Test editor interactions
 
