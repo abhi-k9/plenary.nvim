@@ -1,4 +1,4 @@
--- Development rockspec. Tagged releases use rockspec.template in the release workflow.
+-- Development rockspec for the maintained fork. The fork does not publish tagged rocks.
 local _MODREV, _SPECREV = 'scm', '-1'
 rockspec_format = "3.0"
 package = 'plenary.nvim'
@@ -10,7 +10,7 @@ description = {
    detailed = [[
       plenary: full; complete; entire; absolute; unqualified. All the lua functions I don't want to write twice.
    ]],
-   homepage = 'http://github.com/nvim-lua/plenary.nvim',
+   homepage = 'https://github.com/abhi-k9/plenary.nvim',
    license = 'MIT/X11',
 }
 
@@ -20,7 +20,7 @@ dependencies = {
 }
 
 source = {
-   url = 'git://github.com/nvim-lua/plenary.nvim',
+   url = 'git+https://github.com/abhi-k9/plenary.nvim.git',
 }
 
 build = {

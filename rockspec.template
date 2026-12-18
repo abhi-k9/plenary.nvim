@@ -1,4 +1,4 @@
--- The tag-release workflow fills these placeholders when publishing a versioned rock.
+-- Inherited template for a versioned rock. No release workflow uses it in this fork.
 local git_tag = '$git_tag'
 local modrev = '$modrev'
 local specrev = '-1'
