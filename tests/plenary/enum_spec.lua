@@ -44,7 +44,7 @@ describe("Enum", function()
     assert(E1.Foo < E1.Qux)
     assert(E1.Baz > E1.Bar)
 
-    assert(not (E1.Foo == E2.Foo))
+    assert(E1.Foo ~= E2.Foo)
 
     should_fail(function()
       return E1.Foo > E2.Foo

@@ -7,8 +7,16 @@ local associated_bufs = {}
 
 local win_float = {}
 
+-- Only buffers allocated here are disposable. A caller-supplied buffer may
+-- be shown again after its float closes.
+local function scratch_buffer()
+  local buf = vim.api.nvim_create_buf(false, true)
+  vim.bo[buf].bufhidden = "wipe"
+  return buf
+end
+
 local function clear_buf_on_leave(bufnr)
-  vim.api.nvim_create_autocmd({ "WinLeave", "BufLeave", "BufDelete" }, {
+  associated_bufs[bufnr].listener = vim.api.nvim_create_autocmd({ "WinLeave", "BufLeave", "BufDelete" }, {
     buffer = bufnr,
     once = true,
     nested = true,
@@ -55,18 +63,13 @@ function win_float.centered(options)
 
   local win_opts = win_float.default_opts(options)
 
-  local bufnr = options.bufnr or vim.api.nvim_create_buf(false, true)
+  local bufnr = options.bufnr or scratch_buffer()
   local win_id = vim.api.nvim_open_win(bufnr, true, win_opts)
 
   configure_window(win_id, options)
 
-  vim.api.nvim_create_autocmd("WinLeave", {
-    buffer = bufnr,
-    once = true,
-    callback = function()
-      vim.cmd.bdelete { args = { tostring(bufnr) }, bang = true, mods = { silent = true, emsg_silent = true } }
-    end,
-  })
+  associated_bufs[bufnr] = { win_id }
+  clear_buf_on_leave(bufnr)
 
   return {
     bufnr = bufnr,
@@ -88,14 +91,14 @@ function win_float.centered_with_top_win(top_text, options)
 
   minor_win_opts.height = #top_text
 
-  local minor_bufnr = vim.api.nvim_create_buf(false, true)
+  local minor_bufnr = scratch_buffer()
   local minor_win_id = vim.api.nvim_open_win(minor_bufnr, true, minor_win_opts)
 
   configure_window(minor_win_id, options)
 
   vim.api.nvim_buf_set_lines(minor_bufnr, 0, -1, false, top_text)
 
-  local primary_bufnr = vim.api.nvim_create_buf(false, true)
+  local primary_bufnr = scratch_buffer()
   local primary_win_id = vim.api.nvim_open_win(primary_bufnr, true, primary_win_opts)
 
   configure_window(primary_win_id, options)
@@ -169,7 +172,7 @@ function win_float.percentage_range_window(col_range, row_range, win_opts, borde
   default_win_opts.col = math.floor(vim.o.columns * col_start_percentage)
   default_win_opts.width = math.floor(vim.o.columns * width_percentage)
 
-  local bufnr = win_opts.bufnr or vim.api.nvim_create_buf(false, true)
+  local bufnr = win_opts.bufnr or scratch_buffer()
   local win_id = vim.api.nvim_open_win(bufnr, true, default_win_opts)
 
   configure_window(win_id, win_opts)
@@ -190,17 +193,20 @@ function win_float.percentage_range_window(col_range, row_range, win_opts, borde
 end
 
 function win_float.clear(bufnr)
-  if associated_bufs[bufnr] == nil then
+  local windows = associated_bufs[bufnr]
+  if not windows then
     return
   end
 
-  for _, win_id in ipairs(associated_bufs[bufnr]) do
+  -- Detach before closing. Nested events can re-enter clear, and once=true
+  -- only removes the event that fired, leaving the other registrations live.
+  associated_bufs[bufnr] = nil
+  pcall(vim.api.nvim_del_autocmd, windows.listener)
+  for _, win_id in ipairs(windows) do
     if vim.api.nvim_win_is_valid(win_id) then
       vim.api.nvim_win_close(win_id, true)
     end
   end
-
-  associated_bufs[bufnr] = nil
 end
 
 return win_float

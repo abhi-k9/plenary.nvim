@@ -54,7 +54,7 @@ function M.read(job, stream, callback, drained, destination)
       results[count] = line
     end
     if callback then
-      callback(err, line, job)
+      job:_notify(callback, err, line, job)
     end
   end
 

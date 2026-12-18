@@ -49,3 +49,11 @@ that require a caller change alongside the fix and cover them in tests.
 - **Async subscriptions**. Awaiting a listener resumes on the first event.
   Use an explicit recurring callback to consume later events. The caller
   still owns the libuv handle and must stop or close it.
+- **Job reuse**. Wait for the previous run to finish before starting another
+  on the same object. Close any pipe you pass as a writer. Handle errors
+  raised by stream or exit callbacks around `sync()` or `wait()`.
+- **Test completion**. Let Busted return normally. Quitting the child from
+  an init or spec before the completion record is written fails the run.
+- **Context managers**. A generator must yield exactly once. Acquisition and
+  cleanup errors now include the original diagnostic. When both the callback
+  and cleanup fail, the callback error appears first.

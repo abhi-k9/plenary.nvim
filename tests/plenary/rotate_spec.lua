@@ -15,6 +15,19 @@ describe("rotate", function()
     end
   end)
 
+  it("preserves nils and order across generated functions and the fallback", function()
+    local pack = require("plenary.tbl").pack
+    for n = 1, 32 do
+      local args, expected = { n = n }, { n = n }
+      for index = 2, n do
+        if index % 3 ~= 0 then
+          args[index], expected[index - 1] = index, index
+        end
+      end
+      eq(expected, pack(rotate(n, unpack(args, 1, n))))
+    end
+  end)
+
   it("should rotate varargs", function()
     eq({ rotate(3, 1, 2, 3) }, { 2, 3, 1 })
     eq({ rotate(9, 1, 2, 3, 4, 5, 6, 7, 8, 9) }, { 2, 3, 4, 5, 6, 7, 8, 9, 1 })

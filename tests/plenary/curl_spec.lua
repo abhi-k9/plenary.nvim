@@ -309,10 +309,9 @@ describe("CURL Wrapper:", function()
       eq(table.remove(first, #first), url, "expected url last")
 
       local success, second = pcall(curl.get, opts)
+      -- Rejecting a missing URL is also acceptable.
       if success then
         eq(first, second, "should be same, but without url")
-      else
-        -- Failure is also acceptable
       end
     end)
   end)

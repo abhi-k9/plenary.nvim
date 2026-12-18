@@ -1,3 +1,4 @@
+-- luacheck: read globals a
 require("plenary.async").tests.add_to_env()
 
 describe("async", function()

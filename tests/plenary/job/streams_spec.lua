@@ -50,4 +50,69 @@ describe("process streams", function()
     source:wait()
     eq(output, source:result())
   end)
+
+  it("finishes draining after a handler error and raises it to the waiter", function()
+    local exits = 0
+    local job = Job:new {
+      command = "cat",
+      writer = "first\nlast\n",
+      on_stdout = function(_, line)
+        if line == "first" then
+          error "reader error"
+        end
+      end,
+      on_exit = function()
+        exits = exits + 1
+      end,
+    }
+    assert.has.error_match(function()
+      job:sync()
+    end, "reader error")
+    eq({ "first", "last" }, job:result())
+    eq(1, exits)
+    assert.is_true(job.handle:is_closing())
+  end)
+
+  it("runs the remaining exit callbacks when the first one raises", function()
+    local exits = 0
+    local job = Job:new {
+      command = "cat",
+      writer = {},
+      on_exit = function()
+        error "exit error"
+      end,
+    }
+    job:after(function()
+      exits = exits + 1
+    end)
+    assert.has.error_match(function()
+      job:sync()
+    end, "exit error")
+    eq(1, exits)
+    assert.is_true(job.handle:is_closing())
+  end)
+
+  it("allows escalation if a child ignores SIGTERM", function()
+    if vim.fn.has "win32" == 1 then
+      return
+    end
+    local job = Job:new {
+      command = python,
+      args = {
+        "-c",
+        [[import signal, time
+signal.signal(signal.SIGTERM, signal.SIG_IGN)
+print('ready', flush=True)
+time.sleep(3)]],
+      },
+    }
+    job:start()
+    assert.is_true(vim.wait(1500, function()
+      return job:result()[1] == "ready"
+    end))
+    assert.is_true(job:cancel())
+    assert.is_true(job:cancel "sigkill")
+    job:wait(1500)
+    eq(9, job.signal)
+  end)
 end)

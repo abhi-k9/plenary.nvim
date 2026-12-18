@@ -75,7 +75,40 @@ Restore stubs, mappings and buffers before another spec can observe them.
 For performance investigations, [plenary.benchmark](lua/plenary/benchmark/init.lua)
 times repeated calls and [plenary.profile](lua/plenary/profile.lua) exposes the
 bundled LuaJIT sampling profiler. The [large-job experiment](tests/manual/large_job_spec.lua)
-uses machine-specific paths and runs separately from the automated suite.
+runs separately from the automated suite. From the checkout, give it a positive
+line count and an optional timeout in milliseconds (default 30000).
+
+```sh
+nvim -u NONE -i NONE -l tests/manual/large_job_spec.lua 100000 30000
+```
+
+A clean child emits numbered lines. The parent checks their order and count,
+discards each line after delivery, and prints elapsed time and lines per
+second. A bad argument, timeout, or incomplete output fails the command.
+The measurement includes editor startup. Use the same Neovim build, machine,
+and line count when comparing runs.
+
+## Interpreting static analysis
+
+Run `make lint` for maintained Plenary sources, specs, manual checks and
+executable Lua generators. The rotation template contains Jinja directives.
+Lint the generated Lua and run the rotation spec, which checks the order and
+count of results with nil arguments on both sides of the arity boundary.
+
+The wider audit command is `luacheck --no-cache lua/ tests/`. The baseline
+at `e3f7cfa` produced 165 warnings and zero errors with Luacheck 1.2.0.
+
+| Category | Count | Assessment |
+| --- | ---: | --- |
+| Genuine defects | 2 | Both W311 assignments hid missing checks. The iterator spec checked the input and discarded the expected result. The benchmark overwrote its completion flag and swallowed failures. Both now check actual output. |
+| Obsolete compatibility paths | 0 | No warning justified removing support code. The legacy future API is exercised separately. |
+| Intentional test globals | 86 | W113 referred to `a` installed by `add_to_env()`. Only the six specs that call it declare the read-only global. |
+| Generator and fixture exceptions | 0 | The template is outside this scan. The generated module and the fixture code need no new exclusions. |
+| Style in tests | 18 | Seven unused locals, one unused loop index, seven shadowed locals, one empty branch and two negated equality expressions were simplified. |
+| Style in bundled code | 59 | The remaining advisories in luassert and say are 29 long lines, 28 shadowed names and two unused loop indices. The inner bindings are local to their scopes. Keep this code in sync with its upstream sources. |
+
+The broad scan still reports those 59 bundled advisories. Review new findings
+separately. The existing profiler exclusions and warning rules are unchanged.
 
 ## Fork automation
 

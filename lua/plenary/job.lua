@@ -63,12 +63,12 @@ local function completion(job)
 end
 
 local function expand(path)
-  if vim.in_fast_event() then
-    return assert(uv.fs_realpath(path), string.format("Path must be valid: %s", path))
-  else
-    -- TODO: Probably want to check that this is valid here... otherwise that's weird.
-    return vim.fn.expand(vim.fn.escape(path, "[]$"), true)
+  -- libuv takes a single cwd. Shell patterns, editor shortcuts and environment
+  -- references inside a real directory name must reach it unchanged.
+  if not uv.fs_stat(path) and (path == "~" or path:match "^~[/\\]") then
+    return uv.os_homedir() .. path:sub(2)
   end
+  return path
 end
 
 ---@class Array
@@ -174,6 +174,8 @@ end
 function Job:_reset()
   self.is_shutdown = nil
   self._cancel_requested = nil
+  self._callback_error = nil
+  self.handle = nil
 
   self._run = nil
   self.process_id, self.code, self.signal = nil, nil, nil
@@ -195,7 +197,9 @@ end
 
 --- Stop a job and close all handles
 function Job:_stop()
-  close_safely(self, "stdin")
+  if self.stdin ~= self.writer then
+    close_safely(self, "stdin")
+  end
   close_safely(self, "stderr")
   close_safely(self, "stdout")
   close_safely(self, "handle")
@@ -205,7 +209,11 @@ end
 ---@param signal? string|integer Defaults to "sigterm".
 ---@return boolean sent, string? error
 function Job:cancel(signal)
-  if self._cancel_requested or self.is_shutdown or not self.handle or self.handle:is_closing() then
+  local force = signal == "sigkill" or signal == 9
+  if self._cancel_requested and (not force or self._cancel_requested == "force") then
+    return false
+  end
+  if not self._run or self._run.code ~= nil or self.is_shutdown or self.handle:is_closing() then
     return false
   end
 
@@ -213,7 +221,7 @@ function Job:cancel(signal)
   if not ok then
     return false, err
   end
-  self._cancel_requested = true
+  self._cancel_requested = force and "force" or "sent"
   return true
 end
 
@@ -231,7 +239,8 @@ function Job:_shutdown(code, signal)
   self.code = code
   self.signal = signal
 
-  self._run = nil
+  local continuation = self._continuation
+  self._run, self._continuation = nil, nil
   -- A manual shutdown may precede EOF. Flush a pending partial line once.
   if self._stdout_reader then
     pcall(self._stdout_reader)
@@ -241,20 +250,12 @@ function Job:_shutdown(code, signal)
   end
 
   -- Run all exit callbacks and close the handles before rethrowing the first error.
-  local callback_failed, callback_error
-  local function notify(callback)
-    local ok, err = pcall(callback, self, code, signal)
-    if not ok and not callback_failed then
-      callback_failed, callback_error = true, err
-    end
-  end
-
   if self._user_on_exit then
-    notify(self._user_on_exit)
+    self:_notify(self._user_on_exit, self, code, signal)
   end
 
   for _, callback in ipairs(self._additional_on_exit_callbacks) do
-    notify(callback)
+    self:_notify(callback, self, code, signal)
   end
 
   if self.stdout then
@@ -271,8 +272,20 @@ function Job:_shutdown(code, signal)
 
   self._stdout_reader = nil
   self._stderr_reader = nil
-  if callback_failed then
-    error(callback_error, 0)
+  if continuation then
+    continuation()
+  end
+  if self._callback_error and not self._waiting then
+    error(self._callback_error[1], 0)
+  end
+end
+
+-- A throwing reader must not discard the rest of its chunk. Keep the first
+-- exception until shutdown, when a synchronous waiter can receive it directly.
+function Job:_notify(callback, ...)
+  local ok, err = pcall(callback, ...)
+  if not ok and not self._callback_error then
+    self._callback_error = { err }
   end
 end
 
@@ -331,11 +344,27 @@ function Job:_execute(destination)
   return self
 end
 
-function Job:_start(destination)
-  self:_stop()
+function Job:_start(destination, continuation)
+  assert(not self._run and not self._starting and not self._shutting_down, "Job is already running")
   self:_reset()
-  streams.prepare(self, destination)
-  self:_execute(destination)
+  self._starting = true
+  local ok, err = pcall(function()
+    streams.prepare(self, destination)
+    self:_execute(destination)
+  end)
+  self._starting = nil
+  if not ok then
+    if self.handle then
+      -- A producer can fail after its consumer spawned. Keep the process
+      -- handle open so libuv can reap it and run the normal EOF callbacks.
+      self:cancel "sigkill"
+    else
+      self._run = nil
+      self:_stop()
+    end
+    error(err, 0)
+  end
+  self._continuation = continuation
 end
 
 --- Create fresh pipes and spawn the child. Results accumulate as the event loop runs.
@@ -385,6 +414,7 @@ function Job:wait(timeout, wait_interval, should_redraw)
   end
 
   -- Drive the event loop until shutdown has run the callbacks and closed the handles.
+  self._waiting = true
   local wait_result = vim.wait(timeout, function()
     if should_redraw then
       vim.cmd [[redraw!]]
@@ -397,6 +427,7 @@ function Job:wait(timeout, wait_interval, should_redraw)
     return self.is_shutdown
   end, wait_interval, not should_redraw)
 
+  self._waiting = nil
   if not wait_result then
     error(
       string.format(
@@ -408,6 +439,9 @@ function Job:wait(timeout, wait_interval, should_redraw)
     )
   end
 
+  if self._callback_error then
+    error(self._callback_error[1], 0)
+  end
   return self
 end
 
@@ -455,7 +489,11 @@ function Job.join(...)
 end
 
 local _request_id = 0
-local _request_status = {}
+local pending = {}
+
+local function succeeded(code, signal)
+  return code == 0 and (not signal or signal == 0)
+end
 
 function Job:and_then(next_job)
   self:add_on_exit_callback(function()
@@ -475,16 +513,16 @@ function Job:after(fn)
 end
 
 function Job:and_then_on_success(next_job)
-  self:add_on_exit_callback(function(_, code)
-    if code == 0 then
+  self:add_on_exit_callback(function(_, code, signal)
+    if succeeded(code, signal) then
       next_job:start()
     end
   end)
 end
 
 function Job:and_then_on_success_wrap(next_job)
-  self:add_on_exit_callback(vim.schedule_wrap(function(_, code)
-    if code == 0 then
+  self:add_on_exit_callback(vim.schedule_wrap(function(_, code, signal)
+    if succeeded(code, signal) then
       next_job:start()
     end
   end))
@@ -492,23 +530,23 @@ end
 
 function Job:after_success(fn)
   self:add_on_exit_callback(function(j, code, signal)
-    if code == 0 then
+    if succeeded(code, signal) then
       fn(j, code, signal)
     end
   end)
 end
 
 function Job:and_then_on_failure(next_job)
-  self:add_on_exit_callback(function(_, code)
-    if code ~= 0 then
+  self:add_on_exit_callback(function(_, code, signal)
+    if not succeeded(code, signal) then
       next_job:start()
     end
   end)
 end
 
 function Job:and_then_on_failure_wrap(next_job)
-  self:add_on_exit_callback(vim.schedule_wrap(function(_, code)
-    if code ~= 0 then
+  self:add_on_exit_callback(vim.schedule_wrap(function(_, code, signal)
+    if not succeeded(code, signal) then
       next_job:start()
     end
   end))
@@ -516,7 +554,7 @@ end
 
 function Job:after_failure(fn)
   self:add_on_exit_callback(function(j, code, signal)
-    if code ~= 0 then
+    if not succeeded(code, signal) then
       fn(j, code, signal)
     end
   end)
@@ -524,35 +562,37 @@ end
 
 function Job.chain(...)
   _request_id = _request_id + 1
-  _request_status[_request_id] = false
-
+  local id = _request_id
+  pending[id] = true
   local jobs = { ... }
 
-  for index = 2, #jobs do
-    local prev_job = jobs[index - 1]
-    local job = jobs[index]
-
-    prev_job:add_on_exit_callback(vim.schedule_wrap(function()
-      job:start()
-    end))
-  end
-
-  local last_on_exit = jobs[#jobs]._user_on_exit
-  jobs[#jobs]._user_on_exit = function(self, err, data)
-    if last_on_exit then
-      last_on_exit(self, err, data)
+  -- A continuation belongs to one run. Reusing a Job must not replay earlier
+  -- chains or retain their listeners. Only unfinished IDs need storage.
+  local function start(index)
+    local function advance()
+      if index == #jobs then
+        pending[id] = nil
+      else
+        vim.schedule(function()
+          start(index + 1)
+        end)
+      end
     end
-
-    _request_status[_request_id] = true
+    local ok, err = pcall(Job._start, jobs[index], nil, advance)
+    if not ok then
+      pending[id] = nil
+      error(err, 0)
+    end
   end
 
-  jobs[1]:start()
-
-  return _request_id
+  start(1)
+  return id
 end
 
 function Job.chain_status(id)
-  return _request_status[id]
+  if type(id) == "number" and id >= 1 and id <= _request_id and id % 1 == 0 then
+    return not pending[id]
+  end
 end
 
 function Job.is_job(item)

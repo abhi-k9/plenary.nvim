@@ -147,27 +147,23 @@ function Path:expand()
     return self.filename
   end
 
-  -- TODO support windows
-  local expanded
-  if string.find(self.filename, "~") then
-    expanded = string.gsub(self.filename, "^~", uv.os_homedir())
-  elseif string.find(self.filename, "^%.") then
-    expanded = uv.fs_realpath(self:_fs_filename())
-    if expanded == nil then
-      expanded = vim.fn.fnamemodify(self:_fs_filename(), ":p")
-    end
-  elseif string.find(self.filename, "%$") then
-    local rep = string.match(self.filename, "([^%$][^/]*)")
-    local val = os.getenv(rep)
-    if val then
-      expanded = string.gsub(string.gsub(self.filename, rep, val), "%$", "")
-    else
-      expanded = nil
-    end
-  else
-    expanded = self.filename
+  local name = self.filename
+  if name:sub(1, 1) == "." then
+    return uv.fs_realpath(self:_fs_filename()) or vim.fn.fnamemodify(self:_fs_filename(), ":p")
   end
-  return expanded and expanded or error "Path not valid"
+  if self:exists() then
+    return name
+  end
+  if name == "~" or name:match "^~[/\\]" then
+    return uv.os_homedir() .. name:sub(2)
+  end
+  -- Only a leading variable is a shortcut. Neither the remaining filename
+  -- nor the replacement is a Lua pattern or replacement string.
+  local variable = name:match "^%$([%a_][%w_]*)"
+  if variable then
+    return assert(os.getenv(variable), "Path not valid") .. name:sub(#variable + 2)
+  end
+  return name
 end
 
 local function relative_name(name, cwd)

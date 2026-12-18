@@ -1,3 +1,4 @@
+-- luacheck: read globals a
 require("plenary.async").tests.add_to_env()
 local Condvar = a.control.Condvar
 local eq = assert.are.same

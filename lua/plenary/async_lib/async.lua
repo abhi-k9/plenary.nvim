@@ -13,7 +13,7 @@ local function callback_or_next(step, thread, callback, ...)
   local stat = f.first(...)
 
   if not stat then
-    error(string.format("The coroutine failed with this message: %s", f.second(...)))
+    error("The coroutine failed with this message: " .. tostring(f.second(...)))
   end
 
   if co.status(thread) == "dead" then
@@ -182,6 +182,14 @@ M.async_void = function(func)
   return M.void(M.async(func))
 end
 
+-- Distinguish coroutine futures from callback leaves without retaining them.
+-- Protected calls must execute coroutine bodies on the protected stack.
+local coroutine_futures = setmetatable({}, { __mode = "k" })
+
+function M._is_coroutine(future)
+  return coroutine_futures[future]
+end
+
 ---creates an async function
 ---@param func function
 ---@return function: returns an async function
@@ -199,6 +207,7 @@ M.async = function(func)
         execute(future, step)
       end
     end
+    coroutine_futures[future] = true
     return future
   end
 end

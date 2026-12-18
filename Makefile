@@ -10,4 +10,4 @@ generate_luassert_types:
 	nvim --headless -c 'luafile scripts/generate_luassert_types.lua' -c 'qa!'
 
 lint:
-	luacheck lua/plenary
+	luacheck lua/plenary tests scripts/generate_luassert_types.lua scripts/update_filetypes_from_github.lua

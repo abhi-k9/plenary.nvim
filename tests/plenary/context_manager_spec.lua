@@ -153,7 +153,7 @@ describe("context_manager", function()
       with(co, function(obj)
         ran_callback = true
       end)
-    end, "Should have yielded in coroutine.")
+    end, "failed in enter")
 
     assert.is["false"](ran_callback)
     assert.is["false"](exited)
@@ -196,9 +196,60 @@ describe("context_manager", function()
       with(co, function(obj)
         ran_callback = true
       end)
-    end, "Should be done")
+    end, "failed in exit")
 
     assert.is["true"](entered)
     assert.is["true"](ran_callback)
+  end)
+end)
+
+describe("context manager protocol", function()
+  it("rejects a return without a yield before using the resource", function()
+    local used = false
+    local ok = pcall(with, function()
+      return "not acquired"
+    end, function()
+      used = true
+    end)
+    assert.is_false(ok)
+    assert.is_false(used)
+  end)
+
+  it("does not resume past a second yield", function()
+    local resumed = false
+    local ok = pcall(with, function()
+      coroutine.yield()
+      coroutine.yield()
+      resumed = true
+    end, function() end)
+    assert.is_false(ok)
+    assert.is_false(resumed)
+  end)
+
+  it("keeps acquisition and release errors visible", function()
+    assert.has.error_match(function()
+      with(function()
+        error "acquire failed"
+      end, function() end)
+    end, "acquire failed")
+    for _, manager in ipairs {
+      function()
+        coroutine.yield()
+        error "release failed"
+      end,
+      {
+        enter = function() end,
+        exit = function()
+          error "release failed"
+        end,
+      },
+    } do
+      local ok, err = pcall(with, manager, function()
+        error "body failed"
+      end)
+      assert.is_false(ok)
+      assert.is_truthy(err:find("body failed", 1, true))
+      assert.is_truthy(err:find("release failed", 1, true))
+    end
   end)
 end)

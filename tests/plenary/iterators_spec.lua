@@ -1,34 +1,18 @@
 local i = require "plenary.iterators"
-local f = require "plenary.functional"
 local eq = assert.are.same
-
-local function check_keys(tbl, keys)
-  for _, key in ipairs(keys) do
-    if not tbl[key] then
-      error("Key " .. key .. " was not found")
-    end
-  end
-end
 
 describe("iterators", function()
   it("should be able to create iterator from table", function()
     local tbl = { first = 1, second = 2, third = 3, fourth = 4 }
     local results = i.iter(tbl):tolist()
-    eq(#results, 4)
-    check_keys(tbl, { "first", "second", "third", "fourth" })
-    results = {
-      { "first", 1 },
-      { "second", 2 },
-      { "third", 3 },
-      { "fourth", 4 },
-    }
+    table.sort(results)
+    eq({ "first", "fourth", "second", "third" }, results)
   end)
 
   it("should be able to create iterator from array", function()
     local tbl = { 1, 2, 3, 4 }
     local results = i.iter(tbl):tolist()
-    eq(#results, 4)
-    check_keys(tbl, { 1, 2, 3, 4 })
+    eq({ 1, 2, 3, 4 }, results)
   end)
 
   it("should be able to fold", function()
@@ -98,7 +82,7 @@ describe("iterators", function()
     assert(not iter())
     assert(not iter())
 
-    local iter = i.range(3):stateful()
+    iter = i.range(3):stateful()
     -- A fresh stateful iterator starts at the beginning after the first is exhausted.
     eq(iter:tolist(), { 1, 2, 3 })
   end)
@@ -119,7 +103,7 @@ describe("iterators", function()
     eq(iter(), 5)
     eq(iter(), 7)
     eq(iter(), 9)
-    local iter = i.range(3)
+    iter = i.range(3)
       :map(function(_)
         return i.iter { 5, 7, 9 }
       end)

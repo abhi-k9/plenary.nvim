@@ -50,7 +50,30 @@ repository's minimal configuration. For requirements, see [FORK.md](FORK.md).
 Children start with `--clean --noplugin` by default. To load a specific setup
 without automatic plugin loading, pass `minimal_init`. Use `init` for a full
 init file with normal plugin loading. Each child shares its current working
-directory with the parent.
+directory with the parent. The harness gives each child a private temporary
+directory and disables ShaDa. It inherits the rest of the environment, so
+use a disposable HOME and XDG profile for specs that write configuration or
+state. To use a worktree as a dependency, add it to the runtime path in both
+the parent and the child init. Check the source of the loaded module with
+`debug.getinfo(require("plenary.busted").run, "S").source`.
+
+Discovery sorts regular `*_spec.lua` files and skips directory symlinks.
+Use a literal path, including spaces and brackets, or `%` for the current
+buffer. The optional trailing table is evaluated as Lua. Use trusted options.
+
+In sequential mode, `timeout` applies to each child and `keep_going = false`
+stops at the first failure. Parallel mode shares one deadline across the batch.
+The harness sends SIGKILL to the timed-out child's private process group on
+POSIX. On Windows it uses `taskkill /T /F` for the live process tree, with a
+direct kill fallback. It waits briefly for exit and pipe closure before
+removing its temporary files. A separate session or a process that escapes
+the tree can outlive the run. Give synthetic helpers a finite lifetime and
+clean up any explicitly detached jobs in the spec.
+
+A zero exit before Busted writes its completion record fails the suite, even
+without JUnit. A failed setup skips the test body. Teardowns still run in
+declaration order, and a failing teardown does not suppress later cleanups
+or the original failure.
 
 From the Plenary checkout, run just the harness tests and inspect the report
 with the Python standard library.

@@ -1,5 +1,6 @@
 local dirname = function(p)
-  return vim.fn.fnamemodify(p, ":h")
+  -- Error handlers may run in a libuv callback where vim.fn is unavailable.
+  return p:match "^(.*)[/\\]"
 end
 
 -- Skip this helper, the xpcall error handler, and assertion library frames
@@ -66,12 +67,14 @@ local clear_last_each = function()
   current_after_each[#current_description] = nil
 end
 
+local function trace_error(msg)
+  return tostring(msg) .. "\n" .. get_trace()
+end
+
 local call_inner = function(desc, func)
   local desc_stack = add_description(desc)
   add_new_each()
-  local ok, msg = xpcall(func, function(msg)
-    return tostring(msg) .. "\n" .. get_trace()
-  end)
+  local ok, msg = xpcall(func, trace_error)
   clear_last_each()
   pop_description()
 
@@ -151,11 +154,17 @@ local indent = function(msg, spaces)
   return prefix .. msg:gsub("\n", "\n" .. prefix)
 end
 
-local run_each = function(tbl)
+local run_each = function(tbl, errors, stop_on_error)
   for _, v in ipairs(tbl) do
     for _, w in ipairs(v) do
       if type(w) == "function" then
-        w()
+        local ok, msg = xpcall(w, trace_error)
+        if not ok then
+          table.insert(errors, msg)
+          if stop_on_error then
+            return
+          end
+        end
       end
     end
   end
@@ -172,9 +181,19 @@ mod.it = function(desc, func)
   if not matches(desc) then
     return
   end
-  run_each(current_before_each)
+  -- Failed setup skips the body. Every teardown still gets a chance to
+  -- release its resources, in the same declaration order as successful tests.
+  local errors = {}
+  run_each(current_before_each, errors, true)
+  if #errors > 0 then
+    func = function() end
+  end
   local ok, msg, desc_stack = call_inner(desc, func)
-  run_each(current_after_each)
+  run_each(current_after_each, errors)
+  local hook_error = #errors > 0
+  if not ok then
+    table.insert(errors, 1, msg)
+  end
 
   local test_result = {
     descriptions = desc_stack,
@@ -182,8 +201,9 @@ mod.it = function(desc, func)
   }
 
   local to_insert
-  if not ok then
-    to_insert = results.fail
+  if #errors > 0 then
+    to_insert = hook_error and results.errs or results.fail
+    msg = table.concat(errors, "\n")
     test_result.msg = msg
 
     print(FAIL, "||", table.concat(test_result.descriptions, " "))
@@ -224,11 +244,28 @@ mod.run = function(file, opts)
   print("Testing: ", file)
 
   local function finish(code)
+    if vim.in_fast_event() then
+      vim.schedule(function()
+        finish(code)
+      end)
+      return
+    end
     if opts.report then
       vim.fn.writefile({ vim.json.encode(results) }, opts.report)
     end
     if is_headless then
       return vim.cmd(code .. "cq")
+    end
+  end
+
+  -- Neovim can continue to -c after an unreadable init, a Lua init error,
+  -- or an uncaught Vimscript exception. Do not run against partial setup.
+  if opts.check_init then
+    local err = vim.v.errmsg
+    if err:match "^E282:" or err:match "^E511[23]:" or err:match "^E605:" then
+      results.errs[1] = { descriptions = { "Load init" }, msg = err }
+      print(err)
+      return finish(2)
     end
   end
 

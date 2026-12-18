@@ -755,6 +755,9 @@ describe("Job", function()
       }
 
       local ok = pcall(j.sync, j, 500)
+      -- A wait deadline leaves the job running. Reap our own fixture.
+      j:cancel "sigkill"
+      j:wait()
       assert(not ok, "Job should fail")
     end)
   end)
@@ -860,5 +863,123 @@ describe("Job cancellation", function()
     assert.are.equal(1, exits)
     assert.is_false(job:cancel())
     assert.is_true(job.code ~= 0 or job.signal ~= 0)
+  end)
+end)
+
+describe("Job lifecycle", function()
+  local function child(opts)
+    opts = opts or {}
+    opts.command = vim.v.progpath
+    opts.args = { "--headless", "-u", "NONE", "-i", "NONE", "-c", "qa!" }
+    return Job:new(opts)
+  end
+
+  it("tracks overlapping chains independently", function()
+    local first = Job.chain(child(), child())
+    local second = Job.chain(child())
+    assert.is_true(vim.wait(3000, function()
+      return Job.chain_status(first) and Job.chain_status(second)
+    end))
+    assert.is_nil(Job.chain_status(second + 1))
+  end)
+
+  it("does not keep chain listeners when a job is reused", function()
+    local starts = 0
+    local first = child()
+    local second = child {
+      on_start = function()
+        starts = starts + 1
+      end,
+    }
+    for _ = 1, 3 do
+      local id = Job.chain(first, second)
+      assert.is_true(vim.wait(3000, function()
+        return Job.chain_status(id)
+      end))
+    end
+    first:sync()
+    vim.wait(100)
+    assert.are.equal(3, starts)
+  end)
+
+  it("treats a terminating signal as failure even with code zero", function()
+    local job = child()
+    local success, failure = 0, 0
+    job:after_success(function()
+      success = success + 1
+    end)
+    job:after_failure(function()
+      failure = failure + 1
+    end)
+    job:shutdown(0, 9)
+    assert.are.same({ 0, 1 }, { success, failure })
+  end)
+
+  it("closes pipes if on_start raises and permits a retry", function()
+    local tries = 0
+    local job = child {
+      on_start = function()
+        tries = tries + 1
+        if tries == 1 then
+          error "startup error"
+        end
+      end,
+    }
+    assert.has.error_match(function()
+      job:start()
+    end, "startup error")
+    for _, pipe in ipairs { job.stdin, job.stdout, job.stderr } do
+      assert.is_true(pipe:is_closing())
+    end
+    job:sync()
+    assert.are.equal(0, job.code)
+  end)
+
+  it("reaps the consumer if the producer cannot start", function()
+    local job = child { writer = Job:new { command = "missing-plenary-producer", skip_validation = true } }
+    job.args = { "--headless", "-u", "NONE", "-i", "NONE", "-c", "sleep 2500m", "-c", "qa!" }
+    assert.has.error_match(function()
+      job:start()
+    end, "Failed to spawn")
+    assert.is_true(vim.wait(1500, function()
+      return job.handle:is_closing()
+    end))
+  end)
+
+  it("refuses to replace the live handle when started twice", function()
+    local job = child()
+    job:start()
+    local pid = job:pid()
+    local ok = pcall(job.start, job)
+    job:wait()
+    assert.is_false(ok)
+    assert.are.equal(pid, job:pid())
+  end)
+
+  it("leaves a supplied stdin pipe with its owner", function()
+    local input = vim.uv.new_pipe(false)
+    local job = child { writer = input }
+    job:sync()
+    local closed = input:is_closing()
+    if not closed then
+      input:close()
+    end
+    assert.is_false(closed)
+  end)
+
+  it("runs in an existing literal cwd even when another name matches a wildcard", function()
+    if vim.fn.has "win32" == 1 then
+      return
+    end
+    local root = vim.fn.tempname()
+    local cwd = root .. "/job?[$]%#"
+    vim.fn.mkdir(cwd, "p")
+    vim.fn.mkdir(root .. "/jobX[$]%#")
+    local job = Job:new { command = "pwd", cwd = cwd }
+    local ok, lines = pcall(job.sync, job)
+    local expected = vim.uv.fs_realpath(cwd)
+    vim.fn.delete(root, "rf")
+    assert.is_true(ok, tostring(lines))
+    assert.are.same({ expected }, lines)
   end)
 end)
