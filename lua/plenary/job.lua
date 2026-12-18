@@ -41,15 +41,22 @@ end
 -- The exit notification and EOF on each pipe may arrive in any order.
 -- Tie them to one run so callbacks from an old process cannot finish a restart.
 local function completion(job)
-  local run = { pending = (job.stdout and 1 or 0) + (job.stderr and 1 or 0) }
+  local run = { owner = job, pending = (job.stdout and 1 or 0) + (job.stderr and 1 or 0) }
   job._run = run
   local function finish()
-    if job._run == run and run.code ~= nil and run.pending == 0 then
-      job:_shutdown(run.code, run.signal)
+    local owner = run.owner
+    if owner and owner._run == run and run.code ~= nil and run.pending == 0 then
+      owner:_shutdown(run.code, run.signal)
     end
   end
 
   local function exited(code, signal)
+    -- Manual shutdown may have released the Job for a new run. The old
+    -- process still needs its exit notification, but no more callbacks.
+    if run.reaper then
+      close_safely(run, "reaper")
+      return
+    end
     run.code, run.signal = code, signal
     finish()
   end
@@ -225,7 +232,7 @@ function Job:cancel(signal)
   return true
 end
 
---- Close the job's handles without sending a signal to the process.
+--- Finish callbacks and close pipes without sending a signal to the process.
 function Job:shutdown(code, signal)
   self:_shutdown(code, signal)
 end
@@ -239,7 +246,7 @@ function Job:_shutdown(code, signal)
   self.code = code
   self.signal = signal
 
-  local continuation = self._continuation
+  local run, continuation = self._run, self._continuation
   self._run, self._continuation = nil, nil
   -- A manual shutdown may precede EOF. Flush a pending partial line once.
   if self._stdout_reader then
@@ -266,6 +273,16 @@ function Job:_shutdown(code, signal)
     self.stderr:read_stop()
   end
 
+  if run then
+    run.owner = nil
+    -- Closing a live process handle prevents libuv from reaping the child
+    -- on POSIX. Keep just the exit watcher, without holding the editor open.
+    -- A user callback above may already have pumped the exit event.
+    if run.code == nil and self.handle and not self.handle:is_closing() then
+      run.reaper, self.handle = self.handle, nil
+      run.reaper:unref()
+    end
+  end
   self:_stop()
   self.is_shutdown = true
   self._shutting_down = nil
@@ -404,7 +421,7 @@ function Job:wait(timeout, wait_interval, should_redraw)
   timeout = timeout or 5000
   wait_interval = wait_interval or 10
 
-  if self.handle == nil then
+  if self.handle == nil and not self.is_shutdown then
     local msg = vim.inspect(self)
     vim.schedule(function()
       vim.api.nvim_echo({ { msg } }, true, { err = true })
@@ -448,7 +465,7 @@ end
 function Job:co_wait(wait_time)
   wait_time = wait_time or 5
 
-  if self.handle == nil then
+  if self.handle == nil and not self.is_shutdown then
     vim.api.nvim_echo({ { vim.inspect(self) } }, true, { err = true })
     return
   end

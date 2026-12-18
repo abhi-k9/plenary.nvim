@@ -68,6 +68,16 @@ and job:wait(2000) in after_each for normal teardown. A hard timeout can
 kill the editor before after_each runs, so detached helpers also need their
 own time limit or an external supervisor. See TESTS_README.md for details.
 
+Job lifetime                                              *plenary-job-shutdown*
+
+Use job:cancel() on a run you own and then job:wait(timeout) to wait for
+exit. job:shutdown() ends callbacks and closes pipes without signalling
+the child. If the process is still running, libuv retains an unreferenced
+exit watcher to collect it. A later exit cannot complete a new run.
+
+job:pid() and job.process_id report the last spawn. A saved ID can be
+reused by the OS. Never use it for cancellation after shutdown.
+
 SUPPORTED BUSTED ITEMS                                   *plenary-test-busted*
 ==============================================================================
 
