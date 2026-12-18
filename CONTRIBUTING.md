@@ -37,6 +37,14 @@ without a plugin manager.
    the same static checks as CI. For filters, async specs, and reports, see
    the [testing guide](TESTS_README.md).
 
+## Check the development rock
+
+The fork provides an SCM rockspec for local builds. No workflow publishes
+tagged rocks. Run `luarocks lint plenary.nvim-scm-1.rockspec` to validate the
+metadata and `luarocks make plenary.nvim-scm-1.rockspec` in a disposable LuaRocks
+tree to test the checkout. The source URL selects the maintained fork when
+LuaRocks fetches the development version.
+
 ## Find the implementation and its tests
 
 | If you are changing | Start here | Follow it in |
