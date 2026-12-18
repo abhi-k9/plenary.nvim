@@ -423,7 +423,10 @@ And some other funcs are here to deal with common problems.
 
 ### plenary.profile
 
-Thin wrapper around LuaJIT's [`jit.p` profiler](https://blast.hk/moonloader/luajit/ext_profiler.html).
+Plenary bundles a [LuaJIT sampling profiler](lua/plenary/profile/p.lua) so the
+same options work across distributions. Call `stop()` before reading the file.
+If the run ends before the first sample, a text report says
+`[No samples collected]` and a flamegraph file stays empty.
 
 ```lua
 require'plenary.profile'.start("profile.log")

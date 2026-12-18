@@ -4,7 +4,6 @@
 -- Originally link:
 --  https://github.com/charlesmallah/lua-profiler
 --
--- Hopefully will add some better neovim stuff in the future.
 -- Shoutout to @clason for finding this.
 
 
@@ -13,8 +12,8 @@
 --
 ---------------------------------------|
 
-local PROFILER_FILENAME = "lua/telescope/profile/lua_profiler.lua" -- Location and name of profiler (to remove itself from reports);
--- e.g. if this is in a 'tool' folder, rename this as: "tool/profiler.lua"
+-- Compare the unabridged source before formatting shortens the report title.
+local profiler_source = debug.getinfo(1, "S").source
 
 local EMPTY_TIME = "0.0000" -- Detect empty time, replace with tag below
 local emptyToThis = "~"
@@ -81,9 +80,7 @@ local function functionReport(information)
   local funcReport = TABL_REPORT_CACHE[title]
   if not funcReport then
     funcReport = {
-      title = string.format(formatOutputTitle,
-        src, name,
-      string.format(formatFunLine, information.linedefined or 0)),
+      title = title,
       count = 0,
       timer = 0,
     }
@@ -99,6 +96,7 @@ end
 -- name and definition line. Times are measured with os.clock.
 local onDebugHook = function(hookType)
   local information = debug.getinfo(2, "nS")
+  if information.source == profiler_source or information.what == "C" then return end
   if hookType == "call" then
     local funcReport = functionReport(information)
     funcReport.callTime = getTime()
@@ -118,13 +116,6 @@ local function charRepetition(n, character)
     s = s..character
   end
   return s
-end
-
-local function singleSearchReturn(str, search)
-  for _ in string.gmatch(str, search) do
-    do return true end
-  end
-  return false
 end
 
 local divider = charRepetition(#formatHeader - 1, "-").."\n"
@@ -192,45 +183,24 @@ function module.report(filename)
         local funcReport = TABL_REPORTS[i]
 
         if funcReport.count > 0 and funcReport.timer <= totalTime then
-          local printThis = true
-
-          if PROFILER_FILENAME ~= "" then
-            if singleSearchReturn(funcReport.title, PROFILER_FILENAME) then
-              printThis = false
-            end
+          local count = string.format(formatFunCount, funcReport.count)
+          local timer = string.format(formatFunTime, funcReport.timer)
+          local relTime = string.format(formatFunRelative, (funcReport.timer / totalTime) * 100)
+          if divide == false and timer == EMPTY_TIME then
+            file:write(divider)
+            divide = true
           end
 
-          -- Remove line if not needed
-          if printThis == true then
-            if singleSearchReturn(funcReport.title, "[[C]]") then
-              printThis = false
-            end
+          if timer == EMPTY_TIME then
+            timer = emptyToThis
+            relTime = emptyToThis
           end
 
-          if printThis == true then
-            local count = string.format(formatFunCount, funcReport.count)
-            local timer = string.format(formatFunTime, funcReport.timer)
-            local relTime = string.format(formatFunRelative, (funcReport.timer / totalTime) * 100)
-            if divide == false and timer == EMPTY_TIME then
-              file:write(divider)
-              divide = true
-            end
+          local outputLine = string.format(formatOutput, funcReport.title, timer, relTime, count)
+          file:write(outputLine)
 
-            -- Replace
-            if timer == EMPTY_TIME then
-              timer = emptyToThis
-              relTime = emptyToThis
-            end
-
-            -- Build final line
-            local outputLine = string.format(formatOutput, funcReport.title, timer, relTime, count)
-            file:write(outputLine)
-
-            -- This is a verbose print to the printFun, however maybe make this smaller for on screen debug?
-            if printFun ~= nil and verbosePrint == true then
-              printFun(outputLine)
-            end
-
+          if printFun ~= nil and verbosePrint == true then
+            printFun(outputLine)
           end
         end
       end

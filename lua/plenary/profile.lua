@@ -1,7 +1,7 @@
 local profile = {}
 
--- bundled version of upstream jit.p until LuaJIT is updated to include
--- https://github.com/LuaJIT/LuaJIT/commit/95140c50010c0557af66dac944403a1a65dd312c
+-- Keep flamegraph output available even when the system LuaJIT package
+-- omits jit.p or ships an older version without the G format.
 local p = require'plenary.profile.p'
 
 ---start profiling using LuaJIT profiler
