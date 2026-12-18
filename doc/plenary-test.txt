@@ -52,14 +52,21 @@ argument.
 
 Headless commands exit with 0 on success and 1 on failure. A premature
 exit without a completed spec fails even when the child exits with 0.
-A failed before_each skips the test body. All after_each hooks still run.
+A failed before_each skips the test body. Busted still runs after_each hooks
+while the test editor is alive.
 
-The harness owns each child's temporary directory. On timeout it stops the
-child's process group on POSIX or uses taskkill /T /F on Windows, then waits
-briefly for exit and stream cleanup. Specs must clean up helpers they launch
-in independent sessions. See TESTS_README.md for isolation and report details.
+PROCESS CLEANUP                                      *plenary-test-processes*
+==============================================================================
 
+On timeout the harness targets the spec's process group on POSIX or uses
+taskkill /T /F on the live process tree on Windows. It waits briefly for
+exit and stream cleanup before removing the child's temporary directory.
 
+Keep helpers attached by default. A helper that leaves the group or tree
+can survive a timeout. Its creator must arrange cleanup. Use job:cancel()
+and job:wait(2000) in after_each for normal teardown. A hard timeout can
+kill the editor before after_each runs, so detached helpers also need their
+own time limit or an external supervisor. See TESTS_README.md for details.
 
 SUPPORTED BUSTED ITEMS                                   *plenary-test-busted*
 ==============================================================================
