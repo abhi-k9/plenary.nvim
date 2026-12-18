@@ -159,7 +159,9 @@ code. Use `job:start()` to keep the editor responsive. Set
 main-loop-only editor APIs in `vim.schedule_wrap`.
 
 Use `job:pid()` or `job.process_id` for the numeric ID after spawning.
-Migrate any numeric reads of `job.pid` to one of these forms.
+On this fork `job.pid` is a method, so a field read gives a function.
+The number describes the last spawn, even after completion. Never signal
+a saved PID after shutdown. The OS can already have reassigned it.
 
 | Option | Behavior |
 | --- | --- |
@@ -176,8 +178,16 @@ number to use a different signal. It returns true when the signal is sent.
 The regular `on_exit(job, code, signal)` callback runs after child exit and
 stream completion. A terminating signal counts as failure even if the exit
 code is zero. If a process ignores SIGTERM, `job:cancel("sigkill")` can
-escalate. Cancellation targets the job's own process. `job:shutdown()` closes
-its handles without signalling it.
+escalate. Cancellation targets the current run. If a callback can outlive
+that run, capture `local handle = job.handle` after starting it and check
+`job.handle == handle` immediately before calling `job:cancel()`.
+
+`job:shutdown()` finishes callbacks and closes pipes without signalling the
+process. A child can continue working. If it is still running, the Job releases
+its handle to an unreferenced exit watcher. This lets libuv reap the child
+without keeping the editor open or completing a later run of the same Job.
+After manual shutdown, `wait()` reports Job completion. The child may still be running.
+To stop work, use `cancel()` followed by `wait()` instead.
 
 Wait for completion before reusing a Job. A second start while the process
 is active raises an error. `Job.chain(...)` installs one continuation per

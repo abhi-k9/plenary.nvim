@@ -41,7 +41,12 @@ that require a caller change alongside the fix and cover them in tests.
 
 - **Job process IDs**. Previously a numeric field replaced the `pid` method
   after spawn. Change numeric reads from `job.pid` to `job:pid()` or
-  `job.process_id`. Both return nil before the first start.
+  `job.process_id`. Both return nil before the first start. Treat a PID as
+  information only. Use `job:cancel()` while the calling code owns that run.
+- **Manual shutdown**. A live child no longer loses its exit watcher when
+  `job:shutdown()` closes the pipes. The Job clears `job.handle` in this case.
+  The watcher only collects the old child. It cannot call handlers twice.
+  Code that wants to stop a process should call `cancel()` before waiting.
 - **Async file errors**. Handle `callback(nil, err)` when an asynchronous
   read fails. The callback now runs on open errors as well as success.
 - **Test isolation**. A default child skips user configuration. If a spec
