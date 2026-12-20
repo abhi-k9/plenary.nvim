@@ -67,44 +67,31 @@ function Deque:len()
   return self.last - self.first + 1
 end
 
----returns and iterator of the indices and values starting from the left
----@return function
+-- Bounds determine occupancy. A false or nil payload is still a slot.
 function Deque:ipairs_left()
   local i = self.first
-
   return function()
-    local res = self[i]
-    local idx = i
-
-    if res then
+    if i <= self.last then
+      local index = i
       i = i + 1
-
-      return idx, res
+      return index, self[index]
     end
   end
 end
 
----returns and iterator of the indices and values starting from the right
----@return function
 function Deque:ipairs_right()
   local i = self.last
-
   return function()
-    local res = self[i]
-    local idx = i
-
-    if res then
-      i = i - 1 -- advance the iterator before we return
-
-      return idx, res
+    if i >= self.first then
+      local index = i
+      i = i - 1
+      return index, self[index]
     end
   end
 end
 
----removes all values from the deque
----@return nil
 function Deque:clear()
-  for i, _ in self:ipairs_left() do
+  for i = self.first, self.last do
     self[i] = nil
   end
   self.first = 0

@@ -177,7 +177,7 @@ function List:reverse()
   return self
 end
 
---- Concatenates the elements whithin the list separated by the given string
+--- Concatenates the elements within the list separated by the given string
 --- <pre>
 ---     local list = List{1, 2, 3, 4}
 ---     print(list:join('-'))  -- 1-2-3-4
@@ -324,7 +324,7 @@ function List:extend(other)
   end
 end
 
---- Checks whether there is an occurence of the given element in the list
+--- Checks whether there is an occurrence of the given element in the list
 --- @param e any: The object to test for
 --- @return boolean: True if e is present
 function List:contains(e)

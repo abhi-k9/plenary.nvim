@@ -407,7 +407,7 @@ local flatten_gen = function(_, state)
   return flatten_gen1(state, gen_x(param_x, state_x))
 end
 
----Iterator adapter that will recursivley flatten nested iterator structure
+---Iterator adapter that will recursively flatten nested iterator structure
 ---@return Iterator
 function Iterator:flatten()
   return wrap(flatten_gen, false, { self.gen, self.param, self.state })

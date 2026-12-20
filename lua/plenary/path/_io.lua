@@ -71,7 +71,28 @@ end
 
 function M.write(name, data, flag, mode)
   with_file(name, flag, mode, false, function(fd)
-    assert(uv.fs_write(fd, data, -1))
+    -- Keep libuv's scatter/gather fast path. Only materialize a suffix
+    -- when a successful write consumes fewer bytes than requested.
+    local length = #data
+    if type(data) == "table" then
+      length = 0
+      for _, chunk in ipairs(data) do
+        length = length + #chunk
+      end
+    end
+    local offset = 0
+    while true do
+      local chunk = offset == 0 and data or data:sub(offset + 1)
+      local written = assert(uv.fs_write(fd, chunk, -1))
+      offset = offset + written
+      if offset >= length then
+        return
+      end
+      assert(written > 0, "File write made no progress")
+      if type(data) == "table" then
+        data = table.concat(data)
+      end
+    end
   end)
 end
 

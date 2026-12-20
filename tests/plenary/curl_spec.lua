@@ -171,6 +171,55 @@ describe("CURL Wrapper:", function()
     end)
   end)
 
+  it("keeps URL and data fields out of curl option and file syntax", function()
+    local args = curl.post("--help", { data = { ["@input"] = "value" }, dry_run = true })
+    eq("--", args[#args - 1])
+    eq("--help", args[#args])
+    eq("@input=value", args[vim.fn.index(args, "--data-raw") + 2])
+  end)
+
+  it("rejects injected header lines and header file references", function()
+    for _, opts in ipairs {
+      { headers = { ["@file"] = "name" } },
+      { headers = { ["X-Test"] = "one\r\nTwo: injected" } },
+      { accept = "text/plain\nTwo: injected" },
+      { headers = { X = "bad\0value" } },
+    } do
+      opts.dry_run = true
+      assert.has_error(function()
+        curl.get(base_url, opts)
+      end)
+    end
+  end)
+
+  it("pins the original header dump until the asynchronous request finishes", function()
+    local dump, sentinel = vim.fn.tempname(), vim.fn.tempname()
+    vim.fn.writefile({ "keep" }, sentinel)
+    local args = { "-D", dump }
+    local response
+    local job = curl.get(base_url .. "/get", {
+      dump = args,
+      callback = function(result)
+        response = result
+      end,
+    })
+    args[2] = sentinel
+    job:wait(2500)
+    local kept, cleaned = vim.fn.filereadable(sentinel), vim.fn.filereadable(dump)
+    vim.fn.delete(sentinel)
+    vim.fn.delete(dump)
+    eq(1, kept)
+    eq(0, cleaned)
+    eq(200, response.status)
+  end)
+
+  it("keeps private URLs out of thrown transport errors", function()
+    local ok, err = pcall(curl.get, base_url .. "/slow?token=private-fixture", { timeout = 100 })
+    eq(false, ok)
+    assert.matches("exit_code=28", err)
+    eq(nil, err:find "private")
+  end)
+
   describe("timeouts and cleanup", function()
     it("enforces a synchronous deadline and cleans the header file", function()
       local dump = vim.fn.tempname()
@@ -238,7 +287,7 @@ describe("CURL Wrapper:", function()
       assert(incl("plenary.test_harness", res))
     end)
 
-    it("sends and recives json body.", function()
+    it("sends and receives JSON body.", function()
       local json = { title = "New", name = "YORK" }
       local res = curl.post(base_url .. "/post", {
         body = vim.fn.json_encode(json),

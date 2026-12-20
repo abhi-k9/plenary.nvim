@@ -3,7 +3,6 @@
 ---Fixed-arity functions move the first argument to the end without packing a table.
 ---For larger argument lists, rotate_n uses an explicit count to preserve nils.
 ---@brief ]]
-
 local tbl = require('plenary.tbl')
 
 local rotate_lookup = {}

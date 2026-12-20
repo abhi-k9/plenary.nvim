@@ -70,7 +70,7 @@ describe("channel", function()
       end
     end)
 
-    a.it("should error when sending mulitple times", function()
+    a.it("should error when sending multiple times", function()
       local tx = channel.oneshot()
 
       tx()

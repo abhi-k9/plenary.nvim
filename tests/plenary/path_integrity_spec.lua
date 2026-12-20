@@ -49,6 +49,87 @@ describe("filesystem path identity", function()
     assert(uv.chdir "A")
   end
 
+  it("opens the previously resolved file through a context manager", function()
+    two_trees()
+    local file = Path:new "source/name"
+    file:absolute()
+    assert(uv.chdir "../B")
+    local cm = require "plenary.context_manager"
+    eq(
+      "A",
+      cm.with(cm.open(file, "rb"), function(handle)
+        return handle:read "*a"
+      end)
+    )
+  end)
+
+  it("retries short writes and closes on zero progress", function()
+    local file, write = Path:new "file", uv.fs_write
+    local function attempt(limit)
+      uv.fs_write = function(fd, data, offset)
+        if limit == 0 then
+          return 0
+        end
+        return write(fd, data:sub(1, limit), offset)
+      end
+      local ok = pcall(file.write, file, "one\0two", "w")
+      uv.fs_write = write
+      return ok
+    end
+    eq(true, attempt(2))
+    eq("one\0two", get "file")
+    eq(false, attempt(0))
+    file:write({ "re", "covered" }, "w")
+    eq("recovered", get "file")
+  end)
+
+  it("measures scan depth from each root, with independent ignore rules", function()
+    mkdir "top"
+    mkdir "top/sub"
+    mkdir "top/sub/deep"
+    put("top/.gitignore", "deep/\n")
+    put("top/sub/deep/name", "inside")
+    local roots = { "top", "top/sub" }
+    -- The supplied root keeps its spelling. Only appended components use the native separator.
+    local expected = { table.concat({ roots[2], "deep", "name" }, sep) }
+    for _, respect in ipairs { true, false } do
+      local opts = { depth = 2, respect_gitignore = respect }
+      eq(expected, scan.scan_dir(roots, opts))
+      local result
+      opts.on_exit = function(data)
+        result = data
+      end
+      scan.scan_dir_async(roots, opts)
+      assert(vim.wait(2000, function()
+        return result ~= nil
+      end))
+      eq(expected, result)
+    end
+  end)
+
+  it("treats Lua pattern punctuation in ignore rules literally", function()
+    mkdir "top"
+    put("top/.gitignore", "file[1]+%\n")
+    put("top/file[1]+%", "")
+    put("top/file1", "")
+    eq({ "top" .. sep .. "file1" }, scan.scan_dir("top", { respect_gitignore = true }))
+  end)
+
+  it("reports failed scans once and continues with other roots", function()
+    mkdir "good"
+    put("good/item", "ok")
+    local errors = {}
+    eq(
+      { "good" .. sep .. "item" },
+      scan.scan_dir({ "missing", "good" }, {
+        on_error = function(_, path)
+          table.insert(errors, path)
+        end,
+      })
+    )
+    eq({ "missing" }, errors)
+  end)
+
   it("scans and creates children under both previously resolved copy roots", function()
     two_trees()
     local src, dest = Path:new "source", Path:new "destination"
@@ -217,6 +298,36 @@ describe("filesystem path identity", function()
     eq({ dir .. sep .. "keep" }, scan.scan_dir(dir, { respect_gitignore = true }))
   end)
 
+  it("refuses recursive self-copies before creating output and allows sibling prefixes", function()
+    mkdir "src"
+    put("src/file", "keep")
+    local source = Path:new "src"
+    for _, dest in ipairs { "src", "src/deep/new" } do
+      -- Bound the reproducer if a regression starts scanning its own output.
+      local original = scan.scan_dir
+      scan.scan_dir = function()
+        error "unexpected scan"
+      end
+      local ok, err = pcall(source.copy, source, { destination = dest, parents = true, recursive = true })
+      scan.scan_dir = original
+      eq(false, ok)
+      assert.matches("inside", err)
+      eq(nil, (uv.fs_stat "src/deep"))
+    end
+    source:copy { destination = "src-copy", recursive = true }
+    eq("keep", get "src-copy/file")
+  end)
+
+  it("keeps long listing options private and honors add_dirs=false", function()
+    mkdir "folder"
+    mkdir "folder/sub"
+    put("folder/item", "file")
+    local opts = { add_dirs = false }
+    local rows = scan.ls("folder", opts)
+    eq(1, #rows)
+    eq({ add_dirs = false }, opts)
+  end)
+
   if sep == "\\" then
     it("preserves drive, rooted and UNC names without contacting a network share", function()
       local drive = root:sub(1, 2)
@@ -235,6 +346,27 @@ describe("filesystem path identity", function()
     end)
     return
   end
+
+  it("guards linked destinations and cycles while allowing sibling aliases", function()
+    mkdir "src"
+    mkdir "src/inner"
+    put("src/inner/file", "keep")
+    assert(uv.fs_symlink("src/inner", "alias"))
+    local source = Path:new "src"
+    assert.has_error(function()
+      source:copy { destination = "alias/new", recursive = true }
+    end)
+    eq(nil, (uv.fs_stat "src/inner/new"))
+    assert(uv.fs_symlink("..", "src/inner/cycle"))
+    local ok, err = pcall(source.copy, source, { destination = "out", recursive = true })
+    eq(false, ok)
+    assert.matches("cycle", err)
+    assert(uv.fs_unlink "src/inner/cycle")
+    assert(uv.fs_symlink("inner", "src/second"))
+    source:copy { destination = "out", recursive = true }
+    eq("keep", get "out/inner/file")
+    eq("keep", get "out/second/file")
+  end)
 
   -- POSIX resolves .. after following a symlink and rejects missing or
   -- non-directory intermediate components. Win32 applies different rules.

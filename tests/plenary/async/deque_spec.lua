@@ -25,6 +25,25 @@ local function new_deque()
 end
 
 describe("deque", function()
+  it("iterates and releases every slot even with false and nil payloads", function()
+    local queue = Deque.new()
+    queue:pushleft(false)
+    queue:pushright(nil)
+    queue:pushright "last"
+    local function collect(iter)
+      local result = {}
+      for i, v in iter do
+        table.insert(result, { i, v })
+      end
+      return result
+    end
+    eq({ { -1, false }, { 0 }, { 1, "last" } }, collect(queue:ipairs_left()))
+    eq({ { 1, "last" }, { 0 }, { -1, false } }, collect(queue:ipairs_right()))
+    queue:clear()
+    eq(nil, rawget(queue, 1))
+    eq(0, queue:len())
+  end)
+
   it("should allow pushing and popping and finding len", function()
     new_deque()
   end)

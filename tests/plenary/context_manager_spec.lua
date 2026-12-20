@@ -10,6 +10,14 @@ local README_STR_PATH = vim.fn.fnamemodify(debug_utils.sourced_filepath(), ":h:h
 local README_FIRST_LINE = "# plenary.nvim"
 
 describe("context_manager", function()
+  it("preserves multiple results and nil values through cleanup", function()
+    local manager = { enter = function() end, exit = function() end }
+    local packed = require("plenary.tbl").pack(with(manager, function()
+      return nil, false, "value", nil
+    end))
+    assert.are.same({ n = 4, [2] = false, [3] = "value" }, packed)
+  end)
+
   it("works with objects", function()
     local obj_manager = {
       enter = function(self)

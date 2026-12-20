@@ -21,13 +21,13 @@ local function FormatDateTimeNow()
 	return strDateTime
 end
 
--- Get the string result without overrided __tostring.
+-- Get the string result without invoking __tostring.
 local function GetOriginalToStringResult(cObject)
 	if not cObject then
 		return ""
 	end
 
-	local cMt = getmetatable(cObject)
+	local cMt = debug.getmetatable(cObject)
 	if not cMt then
 		return tostring(cObject)
 	end
@@ -856,15 +856,14 @@ local function OutputMemorySnapshotSingleObject(strSavePath, strExtraFileName, n
 	cOutputer("-- For Object: " .. cDumpInfoResults.m_strAddressName .. " (" .. cDumpInfoResults.m_strObjectName .. "), have " .. tostring(nCount) .. " reference in total.\n")
 	cOutputer("--------------------------------------------------------\n")
 
-	-- Save each info.
-	for k in pairs(cObjectAliasName) do
-		if (nMaxRescords > 0) then
-			if (i <= nMaxRescords) then
-				cOutputer(k .. "\n")
-			end
-		else
-			cOutputer(k .. "\n")
+	-- Limit the detail rows, keeping the full reference count above.
+	local written = 0
+	for alias in pairs(cObjectAliasName) do
+		if nMaxRescords > 0 and written >= nMaxRescords then
+			break
 		end
+		cOutputer(alias .. "\n")
+		written = written + 1
 	end
 
 	if bOutputFile then
@@ -873,7 +872,7 @@ local function OutputMemorySnapshotSingleObject(strSavePath, strExtraFileName, n
 	end
 end
 
--- Fileter an existing result file and output it.
+-- Filter an existing result file and output it.
 -- strFilePath - The existing result file.
 -- strFilter - The filter string.
 -- bIncludeFilter - Include(true) or exclude(false) the filter.

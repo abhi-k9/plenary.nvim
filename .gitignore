@@ -41,3 +41,15 @@ luac.out
 
 build/
 doc/tags
+
+# Local diagnostics and environment settings
+/.env
+/.env.*
+!/.env.example
+/test-results.xml
+/profile.log
+/flame.svg
+/.nvimlog
+/nvim.log
+*.sw?
+__pycache__/
