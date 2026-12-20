@@ -8,7 +8,7 @@ without a plugin manager.
 
 1. Install Neovim 0.12.x or 0.13.x and Git. The full suite also uses Make, curl,
    Python 3, Bash, and common Unix utilities. On Windows, run these commands
-   from Git Bash with its Unix utilities on PATH. [Test environment](FORK.md)
+   from Git Bash with its Unix utilities on PATH.
 2. Clone the fork and enter its root. The minimal test configuration adds the
    current directory to Neovim's runtime path.
 
@@ -112,6 +112,6 @@ attribution when applying a targeted fix.
 [Verification](.github/workflows/default.yml) runs on PRs, pushes to `master`
 and manual dispatch. It uses read-only repository permissions and uploads
 a JUnit report per platform and Neovim version. CI runs `make lint` without
-root privileges using Luacheck 1.2.0 and checks formatting with StyLua 2.6.0.
+root privileges using Luacheck 1.2.0 and checks formatting with StyLua 2.7.0.
 Validate workflow edits with `actionlint`. The fork does not upload the
 upstream package to LuaRocks.

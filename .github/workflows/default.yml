@@ -72,11 +72,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: JohnnyMorganz/stylua-action@76fd70c03e6340ceaf673366712db9b20560b402 # v5
-        with:
-          token: ${{ github.token }}
-          version: v2.6.0
-          args: --check .
+      - name: Check formatting with StyLua v2.7.0
+        run: |
+          curl -fsSL --retry 3 https://github.com/JohnnyMorganz/StyLua/releases/download/v2.7.0/stylua-linux-x86_64.zip -o "$RUNNER_TEMP/stylua.zip"
+          echo "0614b17b21f02f8ac6f39723c5a2f1920c3421ecefa4e5a79e0e7a871d821849  $RUNNER_TEMP/stylua.zip" | sha256sum -c -
+          unzip -p "$RUNNER_TEMP/stylua.zip" stylua > "$RUNNER_TEMP/stylua"
+          chmod +x "$RUNNER_TEMP/stylua"
+          "$RUNNER_TEMP/stylua" --check .
       - name: Check Lua sources
         run: |
           curl -fsSL --retry 3 https://github.com/lunarmodules/luacheck/releases/download/v1.2.0/luacheck -o "$RUNNER_TEMP/luacheck"
