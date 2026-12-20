@@ -10,164 +10,73 @@ local function env_results(lines)
   end, lines)
 end
 
-local has_all_executables = function(execs)
-  for _, e in ipairs(execs) do
-    if vim.fn.executable(e) == 0 then
-      return false
+-- Check both delivery paths. A process can exit before the final partial
+-- line has reached the callback, so compare again after wait returns.
+local function recorded_job(opts)
+  local lines = {}
+  opts.on_stdout = function(_, line)
+    table.insert(lines, line)
+  end
+  local job = Job:new(opts)
+  return job,
+    function(expected)
+      job:wait()
+      assert.are.equal(0, job.code)
+      assert.are.same(expected, job:result())
+      assert.are.same(expected, lines)
     end
-  end
-
-  return true
-end
-
-local tables_equal = function(t1, t2)
-  if #t1 ~= #t2 then
-    return false
-  end
-  for i, t1_v in ipairs(t1) do
-    if t2[i] ~= t1_v then
-      return false
-    end
-  end
-  return true
-end
-
--- Check live output while stdin is still open. For example, cat waits for
--- EOF before exiting, but the test can already inspect the lines it echoed.
-local wait_for_result = function(job, result)
-  if type(result) == "string" then
-    result = { result }
-  end
-  vim.wait(1000, function()
-    return tables_equal(job:result(), result)
-  end)
 end
 
 describe("Job", function()
-  describe("> cat manually >", function()
-    it("should split simple stdin", function()
-      local results = {}
-      local job = Job:new {
-        command = "cat",
-
-        on_stdout = function(_, data)
-          table.insert(results, data)
-        end,
-      }
-
+  describe("manual input", function()
+    local function echo(chunks, expected)
+      local job, check = recorded_job { command = "cat" }
       job:start()
-      job:send "hello\n"
-      job:send "world\n"
+      for _, chunk in ipairs(chunks) do
+        job:send(chunk)
+      end
+      -- A partial line is only complete at EOF. Avoid waiting for a line
+      -- that the reader cannot emit until stdin has been closed.
+      local live = true
+      if chunks[#chunks]:sub(-1) == "\n" then
+        live = vim.wait(2000, function()
+          return vim.deep_equal(job:result(), expected)
+        end)
+      end
+      -- Windows pipes need the write handle closed after the queue drains.
+      local input = job.stdin
+      input:shutdown(function()
+        if not input:is_closing() then
+          input:close()
+        end
+      end)
+      check(expected)
+      assert.is_true(live, "expected complete lines before EOF")
+    end
 
-      wait_for_result(job, { "hello", "world" })
-      job:shutdown()
-
-      assert.are.same(job:result(), { "hello", "world" })
-      assert.are.same(job:result(), results)
+    it("splits stdin into lines", function()
+      echo({ "hello\n", "world\n" }, { "hello", "world" })
     end)
 
-    it("should allow empty strings", function()
-      local results = {}
-      local job = Job:new {
-        command = "cat",
-
-        on_stdout = function(_, data)
-          table.insert(results, data)
-        end,
-      }
-
-      job:start()
-      job:send "hello\n"
-      job:send "\n"
-      job:send "world\n"
-      job:send "\n"
-
-      wait_for_result(job, { "hello", "", "world", "" })
-      job:shutdown()
-
-      assert.are.same(job:result(), { "hello", "", "world", "" })
-      assert.are.same(job:result(), results)
+    it("preserves empty lines", function()
+      echo({ "hello\n", "\n", "world\n", "\n" }, { "hello", "", "world", "" })
     end)
 
-    it("should split stdin across newlines", function()
-      local results = {}
-      local job = Job:new {
-        -- writer = "hello\nword\nthis is\ntj",
-        command = "cat",
-
-        on_stdout = function(_, data)
-          table.insert(results, data)
-        end,
-      }
-
-      job:start()
-      job:send "hello\nwor"
-      job:send "ld\n"
-
-      wait_for_result(job, { "hello", "world" })
-      job:shutdown()
-
-      assert.are.same(job:result(), { "hello", "world" })
-      assert.are.same(job:result(), results)
+    it("joins chunks split within a line", function()
+      echo({ "hello\nwor", "ld\n" }, { "hello", "world" })
     end)
 
-    it("should split stdin across newlines with no ending newline", function()
-      local results = {}
-      local job = Job:new {
-        -- writer = "hello\nword\nthis is\ntj",
-        command = "cat",
-
-        on_stdout = function(_, data)
-          table.insert(results, data)
-        end,
-      }
-
-      job:start()
-      job:send "hello\nwor"
-      job:send "ld"
-
-      wait_for_result(job, { "hello", "world" })
-      job:shutdown()
-
-      assert.are.same(job:result(), { "hello", "world" })
-      assert.are.same(job:result(), results)
+    it("flushes a split final line without a newline", function()
+      echo({ "hello\nwor", "ld" }, { "hello", "world" })
     end)
 
-    it("should return last line when there is ending newline", function()
-      local results = {}
-      local job = Job:new {
-        command = "printf",
-
-        args = { [[test1\ntest2\n]] },
-
-        on_stdout = function(_, data)
-          table.insert(results, data)
-        end,
-      }
-
-      job:sync()
-
-      assert.are.same(job:result(), { "test1", "test2" })
-      assert.are.same(job:result(), results)
-    end)
-
-    it("should return last line when there is no ending newline", function()
-      local results = {}
-      local job = Job:new {
-        command = "printf",
-
-        args = { [[test1\ntest2]] },
-
-        on_stdout = function(_, data)
-          table.insert(results, data)
-        end,
-      }
-
-      job:sync()
-
-      assert.are.same(job:result(), { "test1", "test2" })
-      assert.are.same(job:result(), results)
-    end)
+    for _, suffix in ipairs { "\n", "" } do
+      it("reads process output " .. (suffix == "" and "without" or "with") .. " a final newline", function()
+        local job, check = recorded_job { command = "printf", args = { "test1\ntest2" .. suffix } }
+        job:start()
+        check { "test1", "test2" }
+      end)
+    end
   end)
 
   describe("env", function()
@@ -585,166 +494,48 @@ describe("Job", function()
   end)
 
   describe(".writer", function()
-    pending("should allow using things like fzf", function()
-      if not has_all_executables { "fzf", "fdfind" } then
-        return
-      end
-
-      local stdout_results = {}
-
-      local fzf = Job:new {
-        writer = Job:new {
-          command = "fdfind",
-          cwd = vim.fn.expand "~/plugins/plenary.nvim/",
-        },
-
-        command = "fzf",
-        args = { "--filter", "job.lua" },
-
-        cwd = vim.fn.expand "~/plugins/plenary.nvim/",
-
-        on_stdout = function(_, line)
-          table.insert(stdout_results, line)
-        end,
+    -- Exercise every writer on minimal CI images too. Where fzf is
+    -- installed, use its filter as the real consumer.
+    local function consume(writer, send)
+      local filter = vim.fn.executable "fzf" == 1
+      local job, check = recorded_job {
+        command = filter and "fzf" or "cat",
+        args = filter and { "--filter", "job.lua" } or {},
+        writer = writer,
       }
+      job:start()
+      if send then
+        send(writer)
+      end
+      check(filter and { "job.lua" } or { "hello", "world", "job.lua" })
+    end
 
-      local results = fzf:sync()
-      assert.are.same(results, stdout_results)
-
-      -- 'job.lua' should be the best file from fzf.
-      --    So make sure we're processing correctly.
-      assert.are.same("lua/plenary/job.lua", results[1])
+    it("pipes a producer Job to the consumer and delivers EOF", function()
+      local producer = Job:new { command = "printf", args = { "hello\nworld\njob.lua\n" } }
+      consume(producer)
+      producer:wait()
+      assert.are.equal(0, producer.code)
     end)
 
-    it("should work with a table", function()
-      if not has_all_executables { "fzf" } then
-        return
-      end
-
-      local stdout_results = {}
-
-      local fzf = Job:new {
-        writer = { "hello", "world", "job.lua" },
-
-        command = "fzf",
-        args = { "--filter", "job.lua" },
-
-        on_stdout = function(_, line)
-          table.insert(stdout_results, line)
-        end,
-      }
-
-      local results = fzf:sync()
-      assert.are.same(results, stdout_results)
-
-      -- 'job.lua' should be the best file from fzf.
-      --    So make sure we're processing correctly.
-      assert.are.same("job.lua", results[1])
-      assert.are.same(1, #results)
+    it("accepts a table of lines", function()
+      consume { "hello", "world", "job.lua" }
     end)
 
-    it("should work with a string", function()
-      if not has_all_executables { "fzf" } then
-        return
-      end
-
-      local stdout_results = {}
-
-      local fzf = Job:new {
-        writer = "hello\nworld\njob.lua",
-
-        command = "fzf",
-        args = { "--filter", "job.lua" },
-
-        on_stdout = function(_, line)
-          table.insert(stdout_results, line)
-        end,
-      }
-
-      local results = fzf:sync()
-      assert.are.same(results, stdout_results)
-
-      -- 'job.lua' should be the best file from fzf.
-      --    So make sure we're processing correctly.
-      assert.are.same("job.lua", results[1])
-      assert.are.same(1, #results)
+    it("accepts a single string", function()
+      consume "hello\nworld\njob.lua"
     end)
 
-    it("should work with a pipe", function()
-      if not has_all_executables { "fzf" } then
-        return
-      end
-
-      local input_pipe = vim.uv.new_pipe(false)
-
-      local stdout_results = {}
-      local fzf = Job:new {
-        writer = input_pipe,
-
-        command = "fzf",
-        args = { "--filter", "job.lua" },
-
-        on_stdout = function(_, line)
-          table.insert(stdout_results, line)
-        end,
-      }
-
-      fzf:start()
-
-      input_pipe:write "hello\n"
-      input_pipe:write "world\n"
-      input_pipe:write "job.lua\n"
-      input_pipe:close()
-
-      wait_for_result(fzf, "job.lua")
-      fzf:shutdown()
-
-      local results = fzf:result()
-      assert.are.same(results, stdout_results)
-
-      -- 'job.lua' should be the best file from fzf.
-      --    So make sure we're processing correctly.
-      assert.are.same("job.lua", results[1])
-      assert.are.same(1, #results)
-    end)
-
-    it("should work with a pipe, but no final newline", function()
-      if not has_all_executables { "fzf" } then
-        return
-      end
-
-      local input_pipe = vim.uv.new_pipe(false)
-
-      local stdout_results = {}
-      local fzf = Job:new {
-        writer = input_pipe,
-
-        command = "fzf",
-        args = { "--filter", "job.lua" },
-
-        on_stdout = function(_, line)
-          table.insert(stdout_results, line)
-        end,
-      }
-
-      fzf:start()
-
-      input_pipe:write "hello\n"
-      input_pipe:write "world\n"
-      input_pipe:write "job.lua"
-      input_pipe:close()
-
-      wait_for_result(fzf, "job.lua")
-      fzf:shutdown()
-
-      local results = fzf:result()
-      assert.are.same(results, stdout_results)
-
-      -- 'job.lua' should be the best file from fzf.
-      --    So make sure we're processing correctly.
-      assert.are.same("job.lua", results[1])
-      assert.are.same(1, #results)
-    end)
+    for _, suffix in ipairs { "\n", "" } do
+      it("reads a pipe " .. (suffix == "" and "without" or "with") .. " a final newline", function()
+        consume(vim.uv.new_pipe(false), function(pipe)
+          pipe:write "hello\n"
+          pipe:write "world\n"
+          pipe:write("job.lua" .. suffix, function()
+            pipe:close()
+          end)
+        end)
+      end)
+    end
   end)
 
   describe(":wait()", function()
