@@ -70,9 +70,10 @@ describe("Job", function()
       echo({ "hello\nwor", "ld" }, { "hello", "world" })
     end)
 
-    for _, suffix in ipairs { "\n", "" } do
+    -- Let printf expand escapes. Git for Windows can split an argument at a literal newline.
+    for _, suffix in ipairs { [[\n]], "" } do
       it("reads process output " .. (suffix == "" and "without" or "with") .. " a final newline", function()
-        local job, check = recorded_job { command = "printf", args = { "test1\ntest2" .. suffix } }
+        local job, check = recorded_job { command = "printf", args = { [[test1\ntest2]] .. suffix } }
         job:start()
         check { "test1", "test2" }
       end)
@@ -511,7 +512,7 @@ describe("Job", function()
     end
 
     it("pipes a producer Job to the consumer and delivers EOF", function()
-      local producer = Job:new { command = "printf", args = { "hello\nworld\njob.lua\n" } }
+      local producer = Job:new { command = "printf", args = { [[hello\nworld\njob.lua\n]] } }
       consume(producer)
       producer:wait()
       assert.are.equal(0, producer.code)

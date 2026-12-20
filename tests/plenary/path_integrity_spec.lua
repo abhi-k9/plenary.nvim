@@ -90,7 +90,8 @@ describe("filesystem path identity", function()
     put("top/.gitignore", "deep/\n")
     put("top/sub/deep/name", "inside")
     local roots = { "top", "top/sub" }
-    local expected = { table.concat({ "top", "sub", "deep", "name" }, sep) }
+    -- The supplied root keeps its spelling. Only appended components use the native separator.
+    local expected = { table.concat({ roots[2], "deep", "name" }, sep) }
     for _, respect in ipairs { true, false } do
       local opts = { depth = 2, respect_gitignore = respect }
       eq(expected, scan.scan_dir(roots, opts))
