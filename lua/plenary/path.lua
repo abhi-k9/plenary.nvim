@@ -5,8 +5,6 @@
 
 local uv = vim.uv
 
-local F = require "plenary.functional"
-
 local names = require "plenary.path._paths"
 local files = require "plenary.path._io"
 local path = names.path
@@ -351,12 +349,23 @@ end
 ---@field parents? boolean
 ---@field exists_ok? boolean
 
---- Copy files or folders with defaults akin to GNU's `cp`.
----@param opts PlenaryCopyOptions
----@return table<Path, boolean|table> Results keyed by destination, nested for directories.
-function Path:copy(opts)
-  assert(opts.destination, "A copy destination is required")
-  local dest = Path:new(opts.destination)
+-- Canonical names are comparison keys only. Keep the original names for
+-- system calls and the original Path objects for delayed prompt results.
+local function directory_key(name)
+  local resolved, err, code = uv.fs_realpath(name)
+  if not resolved and code == "ENOENT" then
+    return nil
+  end
+  assert(resolved, err)
+  return path.sep == "\\" and resolved:lower() or resolved
+end
+
+local function inside(name, root)
+  local prefix = root:sub(-1) == path.sep and root or root .. path.sep
+  return name == root or name:sub(1, #prefix) == prefix
+end
+
+local function copy(self, dest, opts, traversal)
   local source, target = self:_fs_filename(), dest:_fs_filename()
   local success = {}
   if not self:is_dir() then
@@ -376,33 +385,51 @@ function Path:copy(opts)
     end
     return success
   end
-  -- Scan the anchored source. Joins inherit the destination base while
-  -- retaining the caller-facing spelling of keys in the result table.
-  if opts.recursive then
-    dest:mkdir {
-      parents = F.if_nil(opts.parents, false, opts.parents),
-      exists_ok = F.if_nil(opts.exists_ok, true, opts.exists_ok),
-    }
-    local scan = require "plenary.scandir"
-    local data = scan.scan_dir(source, {
-      respect_gitignore = F.if_nil(opts.respect_gitignore, false, opts.respect_gitignore),
-      hidden = F.if_nil(opts.hidden, true, opts.hidden),
-      depth = 1,
-      add_dirs = true,
-    })
-    for _, entry in ipairs(data) do
-      local entry_path = Path:new(entry)
-      -- Keep the spelling of the entry even if it names a link. A shallow
-      -- options copy keeps the caller's destination and Path caches intact.
-      local suffix = entry:match("[^" .. path.sep .. "]+$")
-      local new_dest = dest:joinpath(suffix)
-      local new_opts = vim.tbl_extend("force", opts, { destination = new_dest })
-      success[new_dest] = entry_path:copy(new_opts) or false
-    end
-    return success
-  else
+  if not opts.recursive then
     error(string.format("Warning: %s was not copied as `recursive=false`", self:absolute()))
   end
+
+  local key = assert(directory_key(source))
+  if not traversal then
+    -- A missing destination can still have a parent symlink into the source.
+    local ancestor, resolved = target, directory_key(target)
+    while not resolved do
+      ancestor = assert(names.parent(ancestor))
+      resolved = directory_key(ancestor)
+    end
+    assert(not inside(resolved, key), "Cannot copy a directory inside itself")
+    traversal = { active = {} }
+  else
+    assert(not traversal.active[key], "Recursive copy encountered a directory cycle")
+    assert(not inside(key, traversal.output), "Cannot copy from inside the destination")
+  end
+  dest:mkdir { parents = opts.parents, exists_ok = opts.exists_ok ~= false }
+  traversal.output = traversal.output or assert(directory_key(target))
+  traversal.active[key] = true
+  local entries = require("plenary.scandir").scan_dir(source, {
+    respect_gitignore = opts.respect_gitignore,
+    hidden = opts.hidden ~= false,
+    depth = 1,
+    add_dirs = true,
+    on_error = function(err)
+      error(err, 0)
+    end,
+  })
+  for _, entry in ipairs(entries) do
+    local child = dest:joinpath(entry:match("[^" .. path.sep .. "]+$"))
+    success[child] = copy(Path:new(entry), child, opts, traversal)
+  end
+  -- A sibling link to the same directory is a valid independent copy.
+  traversal.active[key] = nil
+  return success
+end
+
+--- Copy files or folders with defaults akin to GNU's `cp`.
+---@param opts PlenaryCopyOptions
+---@return table<Path, boolean|table> Results keyed by destination, nested for directories.
+function Path:copy(opts)
+  assert(opts.destination, "A copy destination is required")
+  return copy(self, Path:new(opts.destination), opts)
 end
 
 function Path:touch(opts)

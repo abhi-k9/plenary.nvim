@@ -26,13 +26,13 @@ describe("Path", function()
     end)
 
     it("can determine absolute paths", function()
-      local p = Path:new { "/home/asdfasdf/", sep = "/" }
+      local p = Path:new { "/home/sample/", sep = "/" }
       assert(p:is_absolute(), "Is absolute")
       assert(p:absolute() == p.filename)
     end)
 
     it("can determine non absolute paths", function()
-      local p = Path:new { "./home/tj/", sep = "/" }
+      local p = Path:new { "./home/sample/", sep = "/" }
       assert(not p:is_absolute(), "Is absolute")
     end)
 
@@ -247,7 +247,7 @@ describe("Path", function()
     end)
 
     it("handles usernames with a dash at the end", function()
-      local home = rooted "/home/mattr-"
+      local home = rooted "/home/user-"
       local p = Path:new { home, "test_file" }
       p.path.home = home
       p._cwd = rooted "/tmp/lua"

@@ -27,8 +27,8 @@ local make_gitignore = function(basepath)
         end
         if not (prefix == "" or prefix == "#") then
           local el = vim.trim(l)
-          el = el:gsub("%-", "%%-")
-          el = el:gsub("%.", "%%.")
+          -- Escape Lua magic before translating supported glob operators.
+          el = el:gsub("([%^%$%(%)%%%.%[%]%+%-])", "%%%1")
           el = el:gsub("/%*%*/", "/%%w+/")
           el = el:gsub("%*%*", "")
           el = el:gsub("%*", "%%w+")
@@ -78,20 +78,6 @@ end
 -- exposed for testing
 m.__make_gitignore = make_gitignore
 
-local handle_depth = function(base_paths, entry, depth)
-  for _, v in ipairs(base_paths) do
-    if entry:find(v, 1, true) then
-      local cut = entry:sub(#v + 1, -1)
-      cut = cut:sub(1, 1) == os_sep and cut:sub(2, -1) or cut
-      local _, count = cut:gsub(os_sep, "")
-      if depth <= (count + 1) then
-        return nil
-      end
-    end
-  end
-  return entry
-end
-
 local gen_search_pat = function(pattern)
   if type(pattern) == "string" then
     return function(entry)
@@ -120,31 +106,43 @@ local function emit(opts, data, entry, typ)
   end
 end
 
--- Use a FIFO with constant-time removal. Removing index 1 from a Lua array
--- shifts all the remaining paths on every visit to a wide directory.
-local function queue(roots)
+-- Track depth and ignore scope on each queued directory. Overlapping roots
+-- are separate searches, even when their display names share a prefix.
+local function start_scan(path, opts)
   local pending = Deque.new()
+  local cwd = uv.cwd()
+  local roots = compat.flatten { path }
+  local gitignore = opts.respect_gitignore and make_gitignore(roots) or nil
+  local matches = gen_search_pat(opts.search_pattern)
   for _, root in ipairs(roots) do
-    pending:pushright(root)
+    pending:pushright { path = root, depth = 1, scope = gitignore and { root } }
   end
-  return pending
+  return pending, cwd, gitignore, matches
 end
 
-local function process_item(opts, name, typ, current_dir, pending, roots, data, gitignore, matches)
+local function scan_error(opts, err, path)
+  if opts.on_error then
+    opts.on_error(err, path)
+  elseif not opts.silent then
+    print(string.format("%s: %s", path, err))
+  end
+end
+
+local function process_item(opts, name, typ, current, pending, data, gitignore, matches)
   if not opts.hidden and name:sub(1, 1) == "." then
     return
   end
-  local entry = current_dir .. os_sep .. name
+  local entry = current.path .. os_sep .. name
   local directory = typ == "directory"
   local visible, may_include = true, false
   if gitignore then
-    visible, may_include = gitignore(roots, directory and entry .. "/" or entry)
+    visible, may_include = gitignore(current.scope, directory and entry .. "/" or entry)
   end
 
   -- A search filter selects results, never subtrees. Only prune ignored
   -- directories when the root has no rules that might re-include a child.
-  if directory and (visible or may_include) and (not opts.depth or handle_depth(roots, entry, opts.depth)) then
-    pending:pushright(entry)
+  if directory and (visible or may_include) and (not opts.depth or current.depth < opts.depth) then
+    pending:pushright { path = entry, depth = current.depth + 1, scope = current.scope }
   end
   if not visible or (directory and not (opts.add_dirs or opts.only_dirs)) or (not directory and opts.only_dirs) then
     return
@@ -182,40 +180,19 @@ m.scan_dir = function(path, opts)
   opts = opts or {}
 
   local data = {}
-  local base_paths = compat.flatten { path }
-  -- The queue and callbacks keep the caller's spelling. Anchor libuv
-  -- calls separately because even a synchronous on_insert can change cwd.
-  local cwd = uv.cwd()
-
-  local gitignore = opts.respect_gitignore and make_gitignore(base_paths) or nil
-  local match_search_pat = opts.search_pattern and gen_search_pat(opts.search_pattern) or nil
-
-  for i = #base_paths, 1, -1 do
-    if uv.fs_access(names.anchor(base_paths[i], cwd), "X") == false then
-      if not opts.silent then
-        print(string.format("%s is not accessible by the current user!", base_paths[i]))
-      end
-      table.remove(base_paths, i)
-    end
-  end
-  if #base_paths == 0 then
-    return {}
-  end
-
-  local next_dir = queue(base_paths)
-  repeat
-    local current_dir = next_dir:popleft()
-    local fd = uv.fs_scandir(names.anchor(current_dir, cwd))
+  local pending, cwd, gitignore, matches = start_scan(path, opts)
+  while not pending:is_empty() do
+    local current = pending:popleft()
+    -- Only anchor the system call. Keep the original spelling for callbacks.
+    local fd, err = uv.fs_scandir(names.anchor(current.path, cwd))
     if fd then
-      while true do
-        local name, typ = uv.fs_scandir_next(fd)
-        if name == nil then
-          break
-        end
-        process_item(opts, name, typ, current_dir, next_dir, base_paths, data, gitignore, match_search_pat)
+      for name, typ in uv.fs_scandir_next, fd do
+        process_item(opts, name, typ, current, pending, data, gitignore, matches)
       end
+    else
+      scan_error(opts, err, current.path)
     end
-  until next_dir:is_empty()
+  end
   return data
 end
 
@@ -232,13 +209,7 @@ m.scan_dir_async = function(path, opts)
 
   local data = {}
   local collected = opts.collect ~= false and data or nil
-  local base_paths = compat.flatten { path }
-  -- The queue and callbacks keep the caller's spelling. Anchor libuv
-  -- calls separately because even a synchronous on_insert can change cwd.
-  local cwd = uv.cwd()
-  local gitignore = opts.respect_gitignore and make_gitignore(base_paths) or nil
-  local match_search_pat = opts.search_pattern and gen_search_pat(opts.search_pattern) or nil
-  local next_dir = queue(base_paths)
+  local pending, cwd, gitignore, matches = start_scan(path, opts)
   local cancelled, finished = false, false
 
   local function finish()
@@ -254,37 +225,33 @@ m.scan_dir_async = function(path, opts)
   -- One directory read is in flight at a time. Cancellation sets a flag checked
   -- both on return from libuv and between entries (on_insert can cancel a scan).
   local function scan_next()
-    local current_dir = next_dir:popleft()
-    if cancelled or not current_dir then
+    local current = pending:popleft()
+    if cancelled or not current then
       finish()
       return
     end
 
-    uv.fs_scandir(names.anchor(current_dir, cwd), function(err, fd)
+    uv.fs_scandir(names.anchor(current.path, cwd), function(err, fd)
       if cancelled then
         finish()
         return
       end
       if err then
-        if opts.on_error then
-          opts.on_error(err, current_dir)
-        elseif not opts.silent then
-          print(string.format("%s: %s", current_dir, err))
-        end
+        scan_error(opts, err, current.path)
       else
         while not cancelled do
           local name, typ = uv.fs_scandir_next(fd)
           if not name then
             break
           end
-          process_item(opts, name, typ, current_dir, next_dir, base_paths, collected, gitignore, match_search_pat)
+          process_item(opts, name, typ, current, pending, collected, gitignore, matches)
         end
       end
       scan_next()
     end)
   end
 
-  if next_dir:is_empty() then
+  if pending:is_empty() then
     vim.schedule(finish)
   else
     scan_next()
@@ -623,53 +590,27 @@ local gen_ls = function(data, path, opts, cwd)
   end
 end
 
---- m.ls
--- List directory contents. Will always apply --long option.  Use scan_dir for without --long
--- @param path: string
---   string has to be a valid path
--- @param opts: table to change behavior
---   opts.hidden (bool):                  if true hidden files will be added
---   opts.add_dirs (bool):                if true dirs will also be added to the results, default: true
---   opts.respect_gitignore (bool):       if true will only add files that are not ignored by git
---   opts.depth (int):                    depth on how deep the search should go, default: 1
---   opts.group_directories_first (bool): same as real ls
--- @return array with formatted output
-m.ls = function(path, opts)
-  opts = opts or {}
-  opts.depth = opts.depth or 1
-  opts.add_dirs = opts.add_dirs or true
-  local cwd = uv.cwd()
-  local data = m.scan_dir(path, opts)
-
-  return gen_ls(data, path, opts, cwd)
+local function ls_options(opts)
+  return vim.tbl_extend("keep", opts or {}, { depth = 1, add_dirs = true })
 end
 
---- m.ls_async
--- List directory contents. Will always apply --long option. Use scan_dir for without --long
--- @param path: string
---   string has to be a valid path
--- @param opts: table to change behavior
---   opts.hidden (bool):                  if true hidden files will be added
---   opts.add_dirs (bool):                if true dirs will also be added to the results, default: true
---   opts.respect_gitignore (bool):       if true will only add files that are not ignored by git
---   opts.depth (int):                    depth on how deep the search should go, default: 1
---   opts.group_directories_first (bool): same as real ls
---   opts.on_exit function(results):      will be called at the end (required)
-m.ls_async = function(path, opts)
-  opts = opts or {}
-  opts.depth = opts.depth or 1
-  opts.add_dirs = opts.add_dirs or true
-
+--- Long listing. Includes directories by default and supports group_directories_first.
+m.ls = function(path, opts)
+  opts = ls_options(opts)
   local cwd = uv.cwd()
-  local opts_copy = vim.deepcopy(opts)
+  return gen_ls(m.scan_dir(path, opts), path, opts, cwd)
+end
 
-  opts_copy.on_exit = function(data)
-    if opts.on_exit then
-      opts.on_exit(gen_ls(data, path, opts_copy, cwd))
+--- Async long listing with the same defaults and cancellation as scan_dir_async.
+m.ls_async = function(path, opts)
+  opts = ls_options(opts)
+  local cwd, on_exit = uv.cwd(), opts.on_exit
+  opts.on_exit = function(data)
+    if on_exit then
+      on_exit(gen_ls(data, path, opts, cwd))
     end
   end
-
-  m.scan_dir_async(path, opts_copy)
+  return m.scan_dir_async(path, opts)
 end
 
 return m

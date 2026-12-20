@@ -37,14 +37,14 @@ describe("async await util", function()
       assert(ret:match "This should error")
     end)
 
-    a.it("should be able to protect a non-leaf future that doesnt fail", function()
+    a.it("should be able to protect a non-leaf future that does not fail", function()
       local nonleaf = function()
-        return "didnt fail"
+        return "did not fail"
       end
 
       local stat, ret = pcall(nonleaf)
       eq(stat, true)
-      eq(ret, "didnt fail")
+      eq(ret, "did not fail")
     end)
   end)
 

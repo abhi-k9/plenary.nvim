@@ -417,16 +417,20 @@ function Job:pid()
   return self.process_id
 end
 
+-- Jobs can hold credentials in argv, environment variables and captured
+-- streams. Only identify the executable in diagnostics generated here.
+local function warn_unstarted(command)
+  vim.schedule(function()
+    vim.api.nvim_echo({ { "Cannot wait for an unstarted job: " .. command } }, true, { err = true })
+  end)
+end
+
 function Job:wait(timeout, wait_interval, should_redraw)
   timeout = timeout or 5000
   wait_interval = wait_interval or 10
 
   if self.handle == nil and not self.is_shutdown then
-    local msg = vim.inspect(self)
-    vim.schedule(function()
-      vim.api.nvim_echo({ { msg } }, true, { err = true })
-    end)
-
+    warn_unstarted(self.command)
     return
   end
 
@@ -446,14 +450,7 @@ function Job:wait(timeout, wait_interval, should_redraw)
 
   self._waiting = nil
   if not wait_result then
-    error(
-      string.format(
-        "'%s %s' was unable to complete in %s ms",
-        self.command,
-        table.concat(self.args or {}, " "),
-        timeout
-      )
-    )
+    error(string.format("'%s' was unable to complete in %s ms", self.command, timeout))
   end
 
   if self._callback_error then
@@ -466,7 +463,7 @@ function Job:co_wait(wait_time)
   wait_time = wait_time or 5
 
   if self.handle == nil and not self.is_shutdown then
-    vim.api.nvim_echo({ { vim.inspect(self) } }, true, { err = true })
+    warn_unstarted(self.command)
     return
   end
 

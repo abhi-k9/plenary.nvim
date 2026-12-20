@@ -42,6 +42,37 @@ describe("profilers", function()
     end
   end
 
+  it("limits printed aliases without losing the total reference count", function()
+    local lines = {}
+    local chunk = assert(loadfile "lua/plenary/profile/memory_profiler.lua")
+    setfenv(
+      chunk,
+      setmetatable({
+        print = function(line)
+          table.insert(lines, line)
+        end,
+      }, { __index = _G })
+    )
+    local base = chunk().m_cBases
+    local object = setmetatable({}, {
+      __metatable = "protected",
+      __tostring = function()
+        return "custom"
+      end,
+    })
+    local info = base.CreateSingleObjectReferenceInfoContainer("fixture", object)
+    assert.are.equal("custom", tostring(object))
+    info.m_cObjectAliasName = { alias1 = true, alias2 = true, alias3 = true }
+    for _, limit in ipairs { 1, 2, 0 } do
+      lines = {}
+      base.OutputMemorySnapshotSingleObject(nil, nil, limit, info)
+      local output = table.concat(lines)
+      assert.matches("3 reference", output)
+      local _, count = output:gsub("alias%d", "")
+      assert.are.equal(limit == 0 and 3 or limit, count)
+    end
+  end)
+
   it("closes empty ordinary and flamegraph reports exactly once, including on reuse", function()
     local sampler, status = idle_sampler()
     for i, mode in ipairs { "f", "G", "f" } do

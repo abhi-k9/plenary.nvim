@@ -5,11 +5,8 @@ package = 'plenary.nvim'
 version = _MODREV .. _SPECREV
 
 description = {
-   summary = 'lua functions you don\'t want to write ',
+   summary = 'Lua utilities and test runner for Neovim plugins',
    labels = { "neovim" },
-   detailed = [[
-      plenary: full; complete; entire; absolute; unqualified. All the lua functions I don't want to write twice.
-   ]],
    homepage = 'https://github.com/abhi-k9/plenary.nvim',
    license = 'MIT/X11',
 }

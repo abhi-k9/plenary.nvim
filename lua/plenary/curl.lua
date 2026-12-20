@@ -1,33 +1,5 @@
---[[
-Curl Wrapper
-
-all curl methods accepts
-
-  url          = "The url to make the request to.", (string)
-  query        = "url query, append after the url", (table)
-  body         = "The request body" (string/filepath/table)
-  auth         = "Basic request auth, 'user:pass', or {"user", "pass"}" (string/array)
-  form         = "request form" (table)
-  raw          = "any additonal curl args, it must be an array/list." (array)
-  dry_run      = "whether to return the args to be ran through curl." (boolean)
-  output       = "where to download something." (filepath)
-  timeout      = "request timeout in milliseconds for sync and async requests, 0 disables it" (number)
-  http_version = "HTTP version to use: 'HTTP/0.9', 'HTTP/1.0', 'HTTP/1.1', 'HTTP/2', or 'HTTP/3'" (string)
-  proxy        = "[protocol://]host[:port] Use this proxy" (string)
-  insecure     = "Allow insecure server connections" (boolean)
-
-and returns table:
-
-  exit    = "The shell process exit code." (number)
-  status  = "The https response status." (number)
-  headers = "The https response headers." (array)
-  body    = "The http response body." (string)
-
-see tests/plenary/curl_spec.lua for examples.
-
-author = github.com/tami5
-]]
---
+-- Curl wrapper originally by github.com/tami5. Arguments go straight to
+-- the executable. See PlenaryCurlOptions and tests/plenary/curl_spec.lua.
 
 local util, parse = {}, {}
 
@@ -74,31 +46,35 @@ end
 -- Parsers ----------------------------------------------------
 ---------------------------------------------------------------
 
+-- RFC 9110 tokens exclude whitespace, control characters and curl's @file
+-- header syntax. Values may contain spaces but never a second header line.
+local function token(s)
+  return type(s) == "string" and s:match "^[%w!#$%%&'*+%.%^_`|~%-]+$"
+end
+
+local function header_value(value)
+  assert(not tostring(value):find "[%z\r\n]", "Invalid HTTP header value")
+  return value
+end
+
 parse.headers = function(t)
   if not t then
     return
   end
-  local upper = function(str)
-    return string.gsub(" " .. str, "%W%l", string.upper):sub(2)
+  local normalized = {}
+  for key, value in pairs(t) do
+    assert(token(key), "Invalid HTTP header name")
+    local name = (" " .. key:gsub("_", "-")):gsub("%W%l", string.upper):sub(2)
+    normalized[name] = header_value(value)
   end
-  return util.kv_to_list(
-    (function()
-      local normilzed = {}
-      for k, v in pairs(t) do
-        normilzed[upper(k:gsub("_", "%-"))] = v
-      end
-      return normilzed
-    end)(),
-    "-H",
-    ": "
-  )
+  return util.kv_to_list(normalized, "-H", ": ")
 end
 
 parse.data_body = function(t)
   if not t then
     return
   end
-  return util.kv_to_list(t, "-d", "=")
+  return util.kv_to_list(t, "--data-raw", "=")
 end
 
 parse.raw_body = function(xs)
@@ -130,6 +106,7 @@ parse.method = function(s)
   if not s then
     return
   end
+  assert(token(s), "Invalid HTTP method")
   if s ~= "head" then
     return { "-X", string.upper(s) }
   else
@@ -188,7 +165,7 @@ parse.accept_header = function(s)
   if not s then
     return
   end
-  return { "-H", "Accept: " .. s }
+  return { "-H", "Accept: " .. header_value(s) }
 end
 
 parse.http_version = function(s)
@@ -256,6 +233,7 @@ parse.request = function(opts)
   if opts.output then
     table.insert(result, { "-o", opts.output })
   end
+  table.insert(result, "--")
   table.insert(result, parse.url(opts.url, opts.query))
   return compat.flatten(result), opts
 end
@@ -297,10 +275,23 @@ end
 ---@class PlenaryCurlOptions
 ---@field url? string
 ---@field method? string
+---@field headers? table<string,string|number>
+---@field query? table
+---@field body? string|table A string naming an existing file uploads it.
+---@field raw_body? string Literal text, even when it names a local file.
+---@field data? table
+---@field form? table Trusted curl form expressions, including file references.
+---@field raw? string[] Trusted extra arguments.
+---@field dump? string[] Temporary header file flag and name, removed on completion.
+---@field output? string
+---@field accept? string
+---@field http_version? string
+---@field proxy? string
+---@field insecure? boolean
 ---@field timeout? number Milliseconds, or zero for no curl deadline
 ---@field auth? string|string[]|table<string,string>
 ---@field callback? fun(response: PlenaryCurlResponse)
----@field on_error? fun(err: {message: string, exit: integer?, signal: integer?})
+---@field on_error? fun(err: {message: string, exit: integer?, signal: integer?, stderr: string?})
 ---@field stream? fun(err: string?, line: string, job: Job)
 ---@field dry_run? boolean
 
@@ -323,7 +314,7 @@ local request = function(specs)
   opts.timeout = timeout
   -- curl writes headers to a separate file so stdout can carry the response body.
   -- dry_run only builds argv and needs no file to clean up.
-  local dump_path
+  local dump_path, temporary
   if not opts.dump then
     if opts.dry_run then
       opts.dump = { "-D", vim.fn.tempname() }
@@ -331,10 +322,24 @@ local request = function(specs)
       local template = assert(uv.os_tmpdir()) .. P.path.sep .. "plenary_curl_XXXXXX"
       local fd, path = uv.fs_mkstemp(template)
       assert(fd, path)
-      dump_path = path
+      dump_path, temporary = path, true
       uv.fs_close(fd)
       opts.dump = { "-D", path }
     end
+  elseif not opts.dry_run then
+    local dump = opts.dump
+    assert(
+      type(dump) == "table"
+        and (dump[1] == "-D" or dump[1] == "--dump-header")
+        and type(dump[2]) == "string"
+        and dump[2] ~= ""
+        and dump[2] ~= "-"
+        and #dump == 2,
+      "Expected a header dump flag and temporary filename"
+    )
+    -- Callers can mutate their table or change cwd before the job exits.
+    dump_path = P:new(dump[2]):_fs_filename()
+    opts.dump = { dump[1], dump_path }
   end
 
   local response, request_error = {}, nil
@@ -354,24 +359,18 @@ local request = function(specs)
         -- A completed transfer can carry an HTTP error status such as 404.
         -- A curl process failure goes through on_error or the Lua error path.
         if code == 0 and signal == 0 then
-          parsed, output = pcall(parse.response, j:result(), opts.dump[2], code)
+          parsed, output = pcall(parse.response, j:result(), dump_path, code)
         else
-          local stderr = vim.inspect(j:stderr_result())
           output = {
-            message = string.format(
-              "%s %s - curl error exit_code=%s signal=%s stderr=%s",
-              opts.method or "",
-              opts.url or "",
-              code,
-              signal,
-              stderr
-            ),
-            stderr = stderr,
+            -- Keep potentially sensitive response details out of uncaught errors.
+            message = string.format("curl error exit_code=%s signal=%s", code, signal),
+            stderr = opts.on_error and vim.inspect(j:stderr_result()) or nil,
             exit = code,
             signal = signal,
           }
         end
-        uv.fs_unlink(opts.dump[2])
+        uv.fs_unlink(dump_path)
+        dump_path = nil
         if not parsed then
           local err = type(output) == "table" and output or { message = tostring(output), exit = code }
           if opts.on_error then
@@ -405,7 +404,7 @@ local request = function(specs)
     if job then
       job:cancel "sigkill"
     end
-    if dump_path then
+    if temporary and dump_path then
       uv.fs_unlink(dump_path)
     end
     error(result, 0)

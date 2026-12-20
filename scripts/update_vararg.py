@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-# Run from scripts/ with Jinja2 and lua-format available. The template and
-# output paths are relative to that directory.
-import os
+"""Regenerate the fixed-arity Lua helpers from any working directory."""
+from pathlib import Path
 import subprocess
 
-def generate_file(name, outpath, **kwargs):
-    from jinja2 import Environment, FileSystemLoader
-    env = Environment(loader=FileSystemLoader('./vararg'))
-    template = env.get_template(name)
-    path = os.path.join(outpath, name)
-    with open(path, 'w') as fp:
-        fp.write(template.render(kwargs))
-    subprocess.run(["lua-format", "-i", path])
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-if __name__ == '__main__':
-    generate_file('rotate.lua', '../lua/plenary/vararg', amount=16)
+SCRIPTS = Path(__file__).resolve().parent
+ROOT = SCRIPTS.parent
+OUTPUT = ROOT / "lua/plenary/vararg/rotate.lua"
+
+
+def main():
+    env = Environment(loader=FileSystemLoader(SCRIPTS / "vararg"), undefined=StrictUndefined)
+    lua = env.get_template(OUTPUT.name).render(amount=16)
+    # Format in memory so a failed render or formatter leaves the source intact.
+    result = subprocess.run(["stylua", "-"], cwd=ROOT, input=lua.encode(),
+                            stdout=subprocess.PIPE, check=True)
+    OUTPUT.write_bytes(result.stdout)
+
+
+if __name__ == "__main__":
+    main()

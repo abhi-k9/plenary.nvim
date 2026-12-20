@@ -754,11 +754,13 @@ describe("Job", function()
         args = { "10" },
       }
 
-      local ok = pcall(j.sync, j, 500)
+      local ok, err = pcall(j.sync, j, 500)
       -- A wait deadline leaves the job running. Reap our own fixture.
       j:cancel "sigkill"
       j:wait()
       assert(not ok, "Job should fail")
+      assert.matches("500 ms", err)
+      assert.is_nil(err:find("sleep 10", 1, true), "Timeout errors must not include arguments")
     end)
   end)
 

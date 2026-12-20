@@ -1,18 +1,9 @@
 # plenary.nvim
 
-This maintenance fork provides compatibility fixes and new tools for Neovim
-plugins that depend on the `plenary.*` modules. It supports Neovim 0.12.x and
-0.13.x. See [FORK.md](FORK.md) for the upstream base and test dependencies.
-
-See the [compatibility policy and migration notes](FORK.md#compatibility-and-deprecation-policy)
-for changes to process IDs, asynchronous file errors and test isolation.
-
-> plenary:
->
->     full; complete; entire; absolute; unqualified.
-
-To work on the fork, run a spec from a clean checkout and find the source and
-matching tests in the [contributor guide](CONTRIBUTING.md).
+This maintained fork provides Lua utilities and a test runner for Neovim
+0.12.x and 0.13.x. See the [compatibility policy and migration notes](FORK.md)
+for supported APIs. The [contributor guide](CONTRIBUTING.md) maps each
+module to its tests and shows how to run a single spec.
 
 ## Installation
 
@@ -83,13 +74,6 @@ A coroutine awaiting `async.uv.listen` or `async.uv.udp_recv_start` receives
 only the first event. Pass an explicit callback as the last argument for
 repeated events. Stop or close the handle when finished. For requests to
 multiple language servers, use `async.lsp.buf_request_all` to collect replies.
-
-#### Plugins using this
-
-- [telescope.nvim](https://github.com/nvim-telescope/telescope.nvim)
-- [vgit.nvim](https://github.com/tanvirtin/vgit.nvim)
-- [neogit](https://github.com/TimUntersberger/neogit)
-- [neo-tree.nvim](https://github.com/nvim-neo-tree/neo-tree.nvim)
 
 ### plenary.async_lib
 
@@ -171,8 +155,9 @@ a saved PID after shutdown. The OS can already have reassigned it.
 | `writer` | Supply a string, a list of newline-terminated input lines, a pipe, or another Job. An empty list sends EOF immediately. |
 | `detached = true` | On POSIX the child starts a new session and process group. The caller owns cleanup. See [Detached test helpers](TESTS_README.md#detached-test-helpers). |
 
-A synchronous wait that exceeds its timeout raises an error. If a process
-must also stop, cancel it and wait for its exit callback.
+A synchronous timeout reports the executable and deadline. Keep the Job
+object private because it can contain arguments, environment variables and
+captured output. To stop a timed-out process, cancel it and wait for exit.
 Call `job:cancel()` to send SIGTERM to a running process. Pass a signal name or
 number to use a different signal. It returns true when the signal is sent.
 The regular `on_exit(job, code, signal)` callback runs after child exit and
@@ -232,7 +217,12 @@ For HTTP basic authentication, `auth` accepts a literal `"user:password"`
 string, a two-element `{ user, password }` list, or a single-entry map.
 Keep secrets out of logs and source files. Prefer the default temporary
 header file. An explicit `dump = { "-D", path }` is also temporary and
-Plenary deletes that file when the transfer finishes.
+Plenary deletes that file when the transfer finishes. Choose a fresh path.
+
+Treat `err.stderr`, `dry_run` arguments and raw curl options as sensitive.
+A string in `body` can select a local file. Use `raw_body` for literal text.
+Only pass trusted curl expressions in `form` and `raw`. Header names must be
+HTTP tokens and values must fit on one line.
 
 ### plenary.path
 
@@ -286,6 +276,10 @@ captured at the prompt and the contents at confirmation time. **No** and
 cancellation record `false` without touching the destination, even if it
 has since disappeared.
 
+Recursive copy rejects a destination inside the source and reports directory
+cycles and unreadable subtrees. Earlier copies can remain if a later step
+fails. Inspect the result for individual file failures.
+
 The async callback can run during a fast event. To use editor APIs, schedule
 the callback on the main loop.
 
@@ -307,8 +301,8 @@ Pass one root or a list of roots to scan directories in breadth-first order.
 `.gitignore`. The scanner skips ignored subtrees when no negated pattern
 can bring a descendant back. Search filters apply to individual results.
 
-Both `scan_dir` and `scan_dir_async` accept depth, hidden-file, and search
-filters. Relative roots stay anchored to the starting directory even if a
+Both `scan_dir` and `scan_dir_async` apply depth and ignore rules separately
+to each root. Overlapping roots can return a file more than once. Relative roots stay anchored to the starting directory even if a
 callback changes the working directory. Results and callbacks retain the
 caller's relative spelling. The async scanner calls `on_exit(results, cancelled)` once when it
 finishes. If a directory cannot be scanned, it continues with the remaining
@@ -332,6 +326,8 @@ callbacks that need Neovim APIs restricted to the main loop.
 ### plenary.context_manager
 
 Use `with` to close a file after the callback returns or raises an error.
+It preserves all callback results, including nil values. Pass a Path to
+`open` to keep its resolved base across working directory changes.
 This example reads the first line from the Plenary checkout:
 
 ```lua
@@ -381,45 +377,23 @@ classify a path using only its name and extension.
 - `require'plenary.filetype'.detect_from_modeline(filepath)`
 - `require'plenary.filetype'.detect_from_shebang(filepath)`
 
-Add filetypes by creating a new file named `~/.config/nvim/data/plenary/filetypes/foo.lua` and register that file with
-`:lua require'plenary.filetype'.add_file('foo')`. Content of the file should look like that:
+Create `data/plenary/filetypes/custom.lua` under a trusted runtime directory,
+such as `vim.fn.stdpath("config")`. Register it with
+`require("plenary.filetype").add_file("custom")`. The file returns a table.
+
 ```lua
 return {
-  extension = {
-    -- extension = filetype
-    -- example:
-    ['jl'] = 'julia',
-  },
-  file_name = {
-    -- special filenames, likes .bashrc
-    -- we provide a decent amount
-    -- name = filetype
-    -- example:
-    ['.bashrc'] = 'bash',
-  },
-  shebang = {
-    -- Shebangs are supported as well. Currently we provide
-    -- sh, bash, zsh, python, perl with different prefixes like
-    -- /usr/bin, /bin/, /usr/bin/env, /bin/env
-    -- shebang = filetype
-    -- example:
-    ['/usr/bin/node'] = 'javascript',
-  }
+  extension = { jl = "julia" },
+  file_name = { [".bashrc"] = "bash" },
+  shebang = { ["/usr/bin/node"] = "javascript" },
 }
 ```
 
 ### plenary.strings
 
-Re-implement VimL funcs to use them in Lua loop.
-
-* `strings.strdisplaywidth`
-* `strings.strcharpart`
-
-And some other funcs are here to deal with common problems.
-
-* `strings.truncate`
-* `strings.align_str`
-* `strings.dedent`
+Use `strdisplaywidth` and `strcharpart` for display widths and character
+slices. The module also provides `truncate`, `align_str` and `dedent`.
+See the [string examples](tests/plenary/strings_spec.lua) for Unicode cases.
 
 ### plenary.profile
 
@@ -457,35 +431,21 @@ leave handler deletes the buffer when focus moves away.
 
 ### plenary.collections
 
-Contains pure lua implementations for various standard collections.
+Use `plenary.collections.py_list` for a list with Python-style methods.
 
 ```lua
-local List = require 'plenary.collections.py_list'
-
-local myList = List { 9, 14, 32, 5 }
-
-for i, v in myList:iter() do
-    print(i, v)
+local List = require("plenary.collections.py_list")
+for i, value in List({ 9, 14, 32, 5 }):iter() do
+  print(i, value)
 end
-
 ```
 
 ### Troubleshooting
 
-If you're having trouble / things are hanging / other problems:
+Set `DEBUG_PLENARY=true` before starting Neovim to enable debug-level
+logging in `plenary.log`. Unset it after reproducing the problem. Review
+the output for private paths and request data before sharing it.
 
-```
-$ export DEBUG_PLENARY=true
-```
-
-This will enable debugging for the plugin.
-
-### FAQ
-
-1. Error: Too many open files
-
-- \*nix systems have a setting to configure the maximum amount of open file
-  handles. It can occur that the default value is pretty low and that you end up
-  getting this error after opening a couple of files. On Linux you can see the
-  current limit with `ulimit -n` and set it with `ulimit -n 4096`. If you're on
-  macOS the command is `sudo launchctl limit maxfiles 4096 4096`.
+For “Too many open files”, check for unfinished Jobs, pipes or watchers.
+Close handles owned by your plugin and limit concurrent work. On Unix,
+`ulimit -n` shows the current shell's file descriptor limit.

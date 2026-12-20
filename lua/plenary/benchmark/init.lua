@@ -6,7 +6,8 @@ local get_stats = function(results)
   ret.max, ret.min = stat.maxmin(results)
   ret.mean = stat.mean(results)
   ret.median = stat.median(results)
-  ret.std = stat.std_dev(results)
+  -- A single run has no measurable spread.
+  ret.std = #results == 1 and 0 or stat.std_dev(results)
 
   return ret
 end
@@ -61,7 +62,7 @@ local get_summary = function(res)
     end
   end
 
-  if fastest_mean == math.huge then
+  if fastest_mean == math.huge or fastest_mean <= 0 then
     return ""
   end
 
@@ -72,8 +73,7 @@ local get_summary = function(res)
       local result = benchmark.stats
       local ratio = result.mean / fastest.mean
 
-      -- // https://en.wikipedia.org/wiki/Propagation_of_uncertainty#Example_formulas
-      -- // Covariance asssumed to be 0, i.e. variables are assumed to be independent
+      -- Propagate uncertainty assuming independent samples.
       local ratio_std = ratio
         * math.sqrt(math.pow(result.std / result.mean, 2) + math.pow(fastest.std / fastest.mean, 2))
 
@@ -95,8 +95,12 @@ end
 local bench = function(name, opts)
   vim.validate("opts", opts, "table")
   vim.validate("fun", opts.fun, "table")
+  vim.validate("warmup", opts.warmup, "number", true)
+  vim.validate("runs", opts.runs, "number", true)
   local warmup = opts.warmup or 3
   local runs = opts.runs or 5
+  assert(warmup >= 0 and warmup % 1 == 0, "warmup must be a nonnegative integer")
+  assert(runs > 0 and runs % 1 == 0, "runs must be a positive integer")
 
   local output = { string.format("Benchmark Group: '%s' -----------------------\n", name) }
   local res = {}
