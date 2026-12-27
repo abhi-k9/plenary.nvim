@@ -9,7 +9,8 @@
 
 local Path = require "plenary.path"
 
-local p_debug = vim.env.DEBUG_PLENARY
+-- On Neovim 0.12, vim.env invokes Vimscript even inside a libuv callback.
+local p_debug = vim.uv.os_getenv "DEBUG_PLENARY"
 
 -- User configuration section
 local default_config = {
