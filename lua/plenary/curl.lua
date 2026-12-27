@@ -52,22 +52,40 @@ local function token(s)
   return type(s) == "string" and s:match "^[%w!#$%%&'*+%.%^_`|~%-]+$"
 end
 
-local function header_value(value)
-  assert(not tostring(value):find "[%z\r\n]", "Invalid HTTP header value")
-  return value
-end
+parse.headers = function(opts)
+  local args, seen = {}, {}
+  local function add(name, value, literal)
+    assert(token(name), "Invalid HTTP header name")
+    assert(type(value) == "string" or type(value) == "number", "Invalid HTTP header value")
+    value = tostring(value)
+    assert(not value:find "[%z\r\n]", "Invalid HTTP header value")
 
-parse.headers = function(t)
-  if not t then
-    return
+    -- Keep the content_type shorthand for existing callers. Check the final
+    -- case-insensitive field name before appending, so iteration order never
+    -- decides which value survives.
+    if not literal then
+      name = (" " .. name:gsub("_", "-")):gsub("%W%l", string.upper):sub(2)
+    end
+    local key = name:lower()
+    assert(not seen[key], "Duplicate HTTP header: " .. name)
+    seen[key] = true
+
+    -- curl suppresses a default header for "Name:" but sends an empty field
+    -- for "Name;". Keep suppression for the legacy options.
+    args[#args + 1] = "-H"
+    args[#args + 1] = literal and value == "" and (name .. ";") or (name .. ": " .. value)
   end
-  local normalized = {}
-  for key, value in pairs(t) do
-    assert(token(key), "Invalid HTTP header name")
-    local name = (" " .. key:gsub("_", "-")):gsub("%W%l", string.upper):sub(2)
-    normalized[name] = header_value(value)
+
+  for name, value in pairs(opts.headers or {}) do
+    add(name, value, false)
   end
-  return util.kv_to_list(normalized, "-H", ": ")
+  for name, value in pairs(opts.literal_headers or {}) do
+    add(name, value, true)
+  end
+  if opts.accept then
+    add("Accept", opts.accept, false)
+  end
+  return args
 end
 
 parse.data_body = function(t)
@@ -161,13 +179,6 @@ parse.url = function(xs, q)
   end
 end
 
-parse.accept_header = function(s)
-  if not s then
-    return
-  end
-  return { "-H", "Accept: " .. header_value(s) }
-end
-
 parse.http_version = function(s)
   if not s then
     return
@@ -218,8 +229,7 @@ parse.request = function(opts)
     table.insert(result, "--compressed")
   end
   append(parse.method(opts.method))
-  append(parse.headers(opts.headers))
-  append(parse.accept_header(opts.accept))
+  append(parse.headers(opts))
   append(parse.raw_body(opts.raw_body))
   append(parse.data_body(opts.data))
   append(parse.form(opts.form))
@@ -275,7 +285,8 @@ end
 ---@class PlenaryCurlOptions
 ---@field url? string
 ---@field method? string
----@field headers? table<string,string|number>
+---@field headers? table<string,string|number> Legacy formatting, e.g. content_type becomes Content-Type.
+---@field literal_headers? table<string,string|number> Exact field names. An empty string sends an empty field.
 ---@field query? table
 ---@field body? string|table A string naming an existing file uploads it.
 ---@field raw_body? string Literal text, even when it names a local file.

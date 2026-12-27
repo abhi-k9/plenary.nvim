@@ -208,6 +208,25 @@ local response = curl.get("https://example.com/", { timeout = 3000 })
 print(response.status, response.body)
 ```
 
+The `headers` option keeps its shorthand. For example, `content_type`
+becomes `Content-Type`. Use `literal_headers` when underscores or spelling
+matter. Plenary passes each field directly to curl as one argument.
+
+```lua
+local response = curl.get(url, {
+  headers = { content_type = "text/plain" },
+  literal_headers = { X_TEST = "one", ["X-TEST"] = "two", ["x-Count"] = 0 },
+  accept = "application/json",
+})
+```
+
+Names must be unique ignoring case across both tables and `accept` after
+shorthand expansion. A collision raises an error before curl starts.
+An empty string in `literal_headers` sends an empty field. In `headers`
+or `accept` it keeps curl's default-field suppression behavior. Protocols
+such as HTTP/2 can lowercase field names on the wire. Curl follows
+redirects, so use custom headers only with trusted destinations.
+
 Timeouts are in milliseconds. Supply `callback = function(response) ... end`
 to start the request asynchronously and receive the result later. In that
 mode the call returns a running Job. Use `on_error = function(err) ... end`

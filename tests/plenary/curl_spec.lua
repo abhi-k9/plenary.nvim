@@ -192,6 +192,109 @@ describe("CURL Wrapper:", function()
     end
   end)
 
+  describe("header names", function()
+    local function received(response)
+      eq(200, response.status)
+      local fields = {}
+      for _, pair in ipairs(vim.json.decode(response.body)) do
+        assert(not fields[pair[1]], "duplicate field " .. pair[1])
+        fields[pair[1]] = pair[2]
+      end
+      return fields
+    end
+
+    it("preserves literal names and values alongside legacy fields", function()
+      local punctuation = [[--flag @file "quoted" a+b, c:d; x=1 & 20% \]]
+      local fields = received(curl.get(base_url .. "/headers", {
+        headers = { content_type = "text/plain", x_legacy = 12 },
+        literal_headers = {
+          X_TEST = "underscore",
+          ["X-TEST"] = "hyphen",
+          ["x_MiXeD-Case"] = punctuation,
+          ["X-Empty"] = "",
+          ["X-Number"] = 0,
+        },
+        accept = "application/json",
+      }))
+      eq("underscore", fields.X_TEST)
+      eq("hyphen", fields["X-TEST"])
+      eq(punctuation, fields["x_MiXeD-Case"])
+      eq("", fields["X-Empty"])
+      eq("0", fields["X-Number"])
+      eq("12", fields["X-Legacy"])
+      eq("text/plain", fields["Content-Type"])
+      eq("application/json", fields.Accept)
+    end)
+
+    it("keeps legacy default suppression and follows same-host redirects asynchronously", function()
+      local response
+      local job = curl.get(base_url .. "/redirect", {
+        headers = { accept = "" },
+        literal_headers = { ["cOntent-Type"] = "text/plain", X_TEST = "one", ["X-TEST"] = "two" },
+        callback = function(result)
+          response = result
+        end,
+      })
+      job:wait(5000)
+      local fields = received(response)
+      eq(nil, fields.Accept)
+      eq("text/plain", fields["cOntent-Type"])
+      eq("one", fields.X_TEST)
+      eq("two", fields["X-TEST"])
+      eq(0, vim.fn.filereadable(job.args[3]))
+    end)
+
+    it("rejects ambiguous names before starting curl", function()
+      for _, opts in ipairs {
+        { headers = { X_TEST = "one", ["X-TEST"] = "two" } },
+        { headers = { x_test = "one" }, literal_headers = { ["X-TEST"] = "two" } },
+        { literal_headers = { Test = 1, test = 2 } },
+        { accept = "text/plain", literal_headers = { ACCEPT = "text/html" } },
+      } do
+        opts.dry_run = true
+        local ok, err = pcall(curl.get, base_url, opts)
+        eq(false, ok)
+        assert.matches("Duplicate HTTP header", err)
+      end
+    end)
+
+    it("validates literal fields before constructing arguments", function()
+      for _, field in ipairs {
+        { ["@file"] = "name" },
+        { [""] = "name" },
+        { ["two words"] = "name" },
+        { ["key:"] = "name" },
+        { ["bad\0name"] = "value" },
+        { ["bad\nname"] = "value" },
+        { key = "one\rtwo" },
+        { key = "one\ntwo" },
+        { key = "one\0two" },
+      } do
+        assert.has_error(function()
+          curl.get(base_url, { literal_headers = field, dry_run = true })
+        end)
+      end
+    end)
+
+    it("removes the temporary dump after cancellation", function()
+      local failure, response
+      local job = curl.get(base_url .. "/slow", {
+        literal_headers = { X_TEST = 1 },
+        callback = function(result)
+          response = result
+        end,
+        on_error = function(err)
+          failure = err
+        end,
+      })
+      assert(job:cancel())
+      job:wait(5000)
+      eq(nil, response)
+      assert(failure)
+      eq(0, vim.fn.filereadable(job.args[3]))
+    end)
+  end)
+
   it("pins the original header dump until the asynchronous request finishes", function()
     local dump, sentinel = vim.fn.tempname(), vim.fn.tempname()
     vim.fn.writefile({ "keep" }, sentinel)
