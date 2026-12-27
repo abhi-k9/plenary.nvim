@@ -27,6 +27,13 @@ class EchoHandler(BaseHTTPRequestHandler):
         url = urlsplit(self.path)
         if url.path == "/get":
             self.respond(200, {"args": dict(parse_qsl(url.query))})
+        elif url.path == "/headers":
+            # Preserve case and duplicates so tests can inspect the wire names.
+            self.respond(200, list(self.headers.raw_items()))
+        elif url.path == "/redirect":
+            self.send_response(302)
+            self.send_header("Location", "/headers")
+            self.end_headers()
         elif url.path == "/basic-auth":
             expected = base64.b64encode(b"postman:password").decode()
             ok = self.headers.get("Authorization") == "Basic " + expected

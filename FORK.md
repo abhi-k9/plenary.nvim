@@ -56,3 +56,10 @@ that require a caller change alongside the fix and cover them in tests.
 - **HTTP errors**. Read `err.exit` and `err.signal` in `on_error`. The
   diagnostic message omits URLs and raw stderr. Use `err.stderr` privately
   when more detail is needed.
+- **HTTP headers**. Keep `headers` for legacy formatting or move exact names
+  to [`literal_headers`](README.md#plenarycurl). Duplicate final names now
+  fail before spawn. This covers [#675](https://github.com/nvim-lua/plenary.nvim/issues/675)
+  while retaining the shorthand discussed in [#628](https://github.com/nvim-lua/plenary.nvim/pull/628).
+  Verify both tables against the loopback echo fixture in `curl_spec.lua`
+  on Windows and POSIX. Check the received fields, including empty values,
+  since argv alone cannot show whether curl suppressed a field.
