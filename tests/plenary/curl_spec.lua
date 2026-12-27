@@ -28,7 +28,9 @@ describe("CURL Wrapper:", function()
     })
     local port
     if server > 0 then
-      vim.wait(5000, function()
+      -- A cold Python start on hosted macOS can exceed five seconds.
+      -- Readiness is independent of the deadlines on individual transfers.
+      vim.wait(15000, function()
         if vim.fn.filereadable(ready) == 1 then
           port = tonumber(vim.fn.readfile(ready)[1])
         end
