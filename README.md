@@ -229,6 +229,11 @@ redirects by default and can forward custom headers. Set `redirect = false`
 to receive the first 3xx response and inspect its `Location` before
 deciding whether to send another request.
 
+To upload a file after changing directories, pass a resolved
+`plenary.path` object as `in_file`. For example, call `file:is_file()` in
+the original directory, then use `curl.post(url, { in_file = file })`.
+Use `raw_body` for text that might also be a filename.
+
 Timeouts are in milliseconds. Supply `callback = function(response) ... end`
 to start the request asynchronously and receive the result later. In that
 mode the call returns a running Job. Use `on_error = function(err) ... end`

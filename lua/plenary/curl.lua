@@ -136,7 +136,10 @@ parse.file = function(p)
   if not p then
     return
   end
-  return { "-d", "@" .. P.expand(P.new(p)) }
+  -- A Path may already belong to a different working directory. Pass
+  -- its anchored name to curl without expanding its literal components.
+  local name = P.is_path(p) and p:_fs_filename() or P:new(p):expand()
+  return { "-d", "@" .. name }
 end
 
 parse.auth = function(xs)
@@ -293,6 +296,7 @@ end
 ---@field literal_headers? table<string,string|number> Exact field names. An empty string sends an empty field.
 ---@field query? table
 ---@field body? string|table A string naming an existing file uploads it.
+---@field in_file? string|Path Upload from a filename or an anchored Path.
 ---@field raw_body? string Literal text, even when it names a local file.
 ---@field data? table
 ---@field form? table Trusted curl form expressions, including file references.

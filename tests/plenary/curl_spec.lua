@@ -415,6 +415,26 @@ describe("CURL Wrapper:", function()
       assert(incl("plenary.test_harness", res))
     end)
 
+    it("uploads an anchored Path from its original directory", function()
+      local uv = vim.uv
+      local cwd, root = uv.cwd(), vim.fn.tempname()
+      local name = "data [1] $HOME.txt"
+      vim.fn.mkdir(root .. "/other", "p")
+      vim.fn.writefile({ "original" }, root .. "/" .. name, "b")
+      vim.fn.writefile({ "wrong" }, root .. "/other/" .. name, "b")
+      local ok, response = pcall(function()
+        assert(uv.chdir(root))
+        local file = require("plenary.path"):new(name)
+        assert(file:is_file())
+        assert(uv.chdir "other")
+        return curl.post(base_url .. "/post", { in_file = file })
+      end)
+      assert(uv.chdir(cwd))
+      vim.fn.delete(root, "rf")
+      assert(ok, response)
+      eq("original", vim.json.decode(response.body).data)
+    end)
+
     it("sends and receives JSON body.", function()
       local json = { title = "New", name = "YORK" }
       local res = curl.post(base_url .. "/post", {
