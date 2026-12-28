@@ -240,6 +240,10 @@ parse.request = function(opts)
     append { "--max-time", string.format("%.3f", math.ceil(opts.timeout) / 1000) }
   end
   append(opts.raw)
+  -- An explicit opt-out also overrides --location from curlrc or raw.
+  if opts.redirect == false then
+    append { "--no-location" }
+  end
   if opts.output then
     table.insert(result, { "-o", opts.output })
   end
@@ -299,6 +303,7 @@ end
 ---@field http_version? string
 ---@field proxy? string
 ---@field insecure? boolean
+---@field redirect? boolean Follow redirects by default. Set false to return the first response.
 ---@field timeout? number Milliseconds, or zero for no curl deadline
 ---@field auth? string|string[]|table<string,string>
 ---@field callback? fun(response: PlenaryCurlResponse)
@@ -309,6 +314,7 @@ end
 ---@param specs PlenaryCurlOptions
 ---@return PlenaryCurlResponse|Job|string[]
 local request = function(specs)
+  vim.validate("redirect", specs.redirect, "boolean", true)
   local asynchronous = specs.callback or specs.stream
   local timeout = specs.timeout
   if timeout == nil and not asynchronous then

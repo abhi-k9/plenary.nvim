@@ -225,7 +225,9 @@ shorthand expansion. A collision raises an error before curl starts.
 An empty string in `literal_headers` sends an empty field. In `headers`
 or `accept` it keeps curl's default-field suppression behavior. Protocols
 such as HTTP/2 can lowercase field names on the wire. Curl follows
-redirects, so use custom headers only with trusted destinations.
+redirects by default and can forward custom headers. Set `redirect = false`
+to receive the first 3xx response and inspect its `Location` before
+deciding whether to send another request.
 
 Timeouts are in milliseconds. Supply `callback = function(response) ... end`
 to start the request asynchronously and receive the result later. In that

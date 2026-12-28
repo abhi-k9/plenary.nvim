@@ -246,6 +246,29 @@ describe("CURL Wrapper:", function()
       eq(0, vim.fn.filereadable(job.args[3]))
     end)
 
+    it("can stop at the first redirect without forwarding custom headers", function()
+      local response = curl.get(base_url .. "/redirect", { redirect = false, literal_headers = { X_TEST = "one" } })
+      eq(302, response.status)
+      assert(vim.list_contains(response.headers, "Location: /headers"))
+      eq("", response.body)
+      eq(200, curl.get(base_url .. "/redirect", { redirect = true }).status)
+    end)
+
+    it("honors the redirect opt-out for callbacks even with an earlier location flag", function()
+      local response
+      local job = curl.get(base_url .. "/redirect", {
+        redirect = false,
+        raw = { "--location" },
+        callback = function(result)
+          response = result
+        end,
+      })
+      job:wait(5000)
+      eq(302, response.status)
+      eq(0, vim.fn.filereadable(job.args[3]))
+      eq(false, (pcall(curl.get, base_url, { redirect = "false", dry_run = true })))
+    end)
+
     it("rejects ambiguous names before starting curl", function()
       for _, opts in ipairs {
         { headers = { X_TEST = "one", ["X-TEST"] = "two" } },

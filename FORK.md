@@ -56,6 +56,11 @@ that require a caller change alongside the fix and cover them in tests.
 - **HTTP errors**. Read `err.exit` and `err.signal` in `on_error`. The
   diagnostic message omits URLs and raw stderr. Use `err.stderr` privately
   when more detail is needed.
+- **Redirects**. The optional `redirect = false` setting adapts
+  [arielherself’s #592](https://github.com/nvim-lua/plenary.nvim/pull/592).
+  It explicitly disables curl's location handling even with a local curlrc.
+  The default still follows redirects. Exercise both paths with the
+  loopback server in `tests/plenary/curl_spec.lua`.
 - **HTTP headers**. Keep `headers` for legacy formatting or move exact names
   to [`literal_headers`](README.md#plenarycurl). Duplicate final names now
   fail before spawn. This covers [#675](https://github.com/nvim-lua/plenary.nvim/issues/675)
